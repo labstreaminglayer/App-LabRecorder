@@ -9,7 +9,7 @@
 #   - Qt6 integration
 #   - Automatic liblsl fetch via FetchContent
 #   - CPack packaging
-#   - macOS code signing and notarization (on release)
+#   - macOS code signing and notarization (on release or manual run)
 # =============================================================================
 
 name: Build
@@ -45,7 +45,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -120,7 +120,7 @@ jobs:
       # Upload Artifacts
       # -----------------------------------------------------------------------
       - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: package-${{ matrix.config.os }}
           path: |
@@ -135,15 +135,15 @@ jobs:
   sign-macos:
     name: Sign & Notarize (macOS)
     needs: build
-    if: (github.event_name == 'release' || github.event_name == 'workflow_dispatch')
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: macos-15
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download macOS Artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: package-macos-15
           path: packages
@@ -238,7 +238,7 @@ jobs:
           ls -la *.tar.gz
 
       - name: Upload Signed Package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: package-macos-signed
           path: packages/*-signed.tar.gz
@@ -254,12 +254,12 @@ jobs:
 
     steps:
       - name: Download All Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
 
       - name: Upload to Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             artifacts/package-macos-signed/*.tar.gz
