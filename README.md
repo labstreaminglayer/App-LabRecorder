@@ -96,7 +96,7 @@ Currently supported commands include:
 * `root` - Sets the root data directory.
 * `template` - sets the File Name / Template. Will unselect BIDS option. May contain wildcards.
 * `task` - will replace %b in template
-* `run` - will replace %n in template (not working?)
+* `run` - will replace %n in template (%r with BIDS)
 * `participant` - will replace %p in template
 * `session` - will replace %s in template
 * `acquisition` - will replace %a in template

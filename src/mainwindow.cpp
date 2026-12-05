@@ -14,6 +14,7 @@
 using QRegExp = QRegularExpression;
 #endif
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -684,6 +685,9 @@ void MainWindow::rcsUpdateFilename(QString s) {
 	//		potentially unsupported value.
 	QRegularExpression re("{(?P<option>\\w+?):(?P<value>[^}]*)}");
 
+	// Changing the task or modality calls buildFilename(), which resets the run counter.
+	// Apply the run last so that it takes effect regardless of the option order.
+	std::optional<int> run;
 	QRegularExpressionMatchIterator i = re.globalMatch(s);
 	while (i.hasNext()) {
 		QRegularExpressionMatch match = i.next();
@@ -701,7 +705,7 @@ void MainWindow::rcsUpdateFilename(QString s) {
 			ui->input_blocktask->addItem(value);
 			ui->input_blocktask->setCurrentIndex(0);
 		} else if (option.toLower() == "run") {
-			ui->spin_counter->setValue(value.toInt());
+			run = value.toInt();
 		} else if (option.toLower() == "participant") {
 			ui->lineEdit_participant->setText(value);
 		} else if (option.toLower() == "session") {
@@ -717,6 +721,7 @@ void MainWindow::rcsUpdateFilename(QString s) {
 			}
 		}
 	}
+	if (run) ui->spin_counter->setValue(*run);
 	// to make sure all the values are updated.
 	printReplacedFilename();
 }
