@@ -251,9 +251,11 @@ void MainWindow::load_config(QString filename) {
 		QString recFilename = QDir::cleanPath(ui->lineEdit_template->text());
 		// Spin Number
 		if (recFilename.contains(counterPlaceholder())) {
+			// The template is relative to the study root.
+			const QDir root(QDir::cleanPath(ui->rootEdit->text()));
 			for (int i = 1; i < 1001; i++) {
 				ui->spin_counter->setValue(i);
-				if (!QFileInfo::exists(replaceFilename(recFilename))) break;
+				if (!QFileInfo::exists(root.filePath(replaceFilename(recFilename)))) break;
 			}
 		}
 
@@ -542,9 +544,11 @@ void MainWindow::buildFilename() {
 
 	// Auto-increment Spin/Run Number if necessary.
 	if (tpl.contains(counterPlaceholder())) {
+		// The template is relative to the study root.
+		const QDir root(QDir::cleanPath(ui->rootEdit->text()));
 		for (int i = 1; i < 1001; i++) {
 			ui->spin_counter->setValue(i);
-			if (!QFileInfo::exists(replaceFilename(tpl))) break;
+			if (!QFileInfo::exists(root.filePath(replaceFilename(tpl)))) break;
 		}
 	}
 	// Sometimes lineEdit_template doesn't change so printReplacedFilename isn't triggered.
