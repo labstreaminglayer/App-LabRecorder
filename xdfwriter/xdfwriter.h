@@ -3,6 +3,8 @@
 #include "conversions.h"
 
 #include <cassert>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -13,7 +15,6 @@
 #include <boost/iostreams/filtering_stream.hpp>
 using outfile_t = boost::iostreams::filtering_ostream;
 #else
-#include <fstream>
 using outfile_t = std::ofstream;
 #endif
 
@@ -32,6 +33,9 @@ enum class chunk_tag_t : uint16_t {
 
 class XDFWriter {
 private:
+#ifdef XDFZ_SUPPORT
+	std::ofstream output_;
+#endif
 	outfile_t file_;
 	void _write_chunk_header(
 		chunk_tag_t tag, std::size_t length, const streamid_t *streamid_p = nullptr);
@@ -46,7 +50,7 @@ public:
 	 * @brief XDFWriter Construct a XDFWriter object
 	 * @param filename  Filename to write to
 	 */
-	XDFWriter(const std::string &filename);
+	XDFWriter(const std::filesystem::path &filename);
 
 	template <typename T>
 	void write_data_chunk(streamid_t streamid, const std::vector<double> &timestamps,

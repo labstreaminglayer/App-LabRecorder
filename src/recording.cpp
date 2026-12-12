@@ -88,7 +88,7 @@ inline void timed_join_or_detach(
 	}
 }
 
-recording::recording(const std::string &filename, const std::vector<lsl::stream_info> &streams,
+recording::recording(const std::filesystem::path &filename, const std::vector<lsl::stream_info> &streams,
 	const std::vector<std::string> &watchfor, std::map<std::string, int> syncOptions,
 	bool collect_offsets)
 	: file_(filename), offsets_enabled_(collect_offsets), unsorted_(false), streamid_(0),
