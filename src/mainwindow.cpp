@@ -695,7 +695,7 @@ void MainWindow::rcsUpdateFilename(QString s) {
 		} else if (option.toLower() == "template") {
 			// legacy
 			ui->check_bids->setChecked(false);
-			ui->lineEdit_template->setText(value.toLower());
+			ui->lineEdit_template->setText(value);
 		} else if (option.toLower() == "task") {
 			ui->input_blocktask->clear();
 			ui->input_blocktask->addItem(value);
