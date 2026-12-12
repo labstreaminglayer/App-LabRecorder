@@ -29,6 +29,22 @@ The final folder and file path are previewed in the `Saving to...` box (above
 your research data.
 Checking the `BIDS` checkbox (`10` in the screenshot) automatically generates
 the correct File Name
-Template depending on which variables you set in the fields below.
+Template depending on which variables you set in the fields below:
+
+    sourcedata/sub-%p[/ses-%s]/%m/sub-%p[_ses-%s]_task-%b[_acq-%a][_run-%r]_<suffix>.xdf
+
+- XDF is not a BIDS raw data format, so recordings go to `sourcedata/` by default.
+  Uncheck `sourcedata/` (config: `BidsSourcedata=0`) to write `sub-...` directly
+  under the study root.
+- Session and acquisition are optional and are left out when empty. Set the run to
+  `none` to leave the run out. The run is zero-padded to 2 digits (`BidsRunDigits`).
+- `Datatype (%m)` is the folder (`eeg`, `beh`, ...). The suffix defaults to the
+  datatype; set it for recordings such as `physio` (`beh/..._physio.xdf`).
+- Labels may contain only letters and digits. LabRecorder warns before recording
+  and can fix the names for you.
+
+All templates may also contain `%datetime` (`2026-12-12T190509Z`), `%date`
+(`2026-12-12`) and `%time` (`190509Z`), in UTC. They are resolved once when the
+recording starts.
 
 ![LabRecorder Inputs](controls.png)

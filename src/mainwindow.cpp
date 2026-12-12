@@ -6,7 +6,6 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMessageBox>
-#include <QSettings>
 #include <QStandardPaths>
 #if QT_VERSION_MAJOR < 6
 #include <QRegExp>
@@ -22,8 +21,22 @@ using QRegExp = QRegularExpression;
 // recording class
 #include "recording.h"
 #include "tcpinterface.h"
+#include <lslrecorder/config.hpp>
 
-const QStringList bids_modalities_default = QStringList({"eeg", "ieeg", "meg", "beh"});
+const QStringList bids_modalities_default = QStringList({"eeg", "ieeg", "meg", "beh", "motion", "nirs"});
+
+static std::string str(const QString &s) { return s.toStdString(); }
+static QString qs(const std::string &s) { return QString::fromStdString(s); }
+static QStringList qsList(const std::vector<std::string> &v) {
+	QStringList out;
+	for (const auto &s : v) out << qs(s);
+	return out;
+}
+static std::vector<std::string> strList(const QStringList &l) {
+	std::vector<std::string> out;
+	for (const auto &s : l) out.push_back(str(s));
+	return out;
+}
 
 MainWindow::MainWindow(QWidget *parent, const char *config_file)
 	: QMainWindow(parent), ui(new Ui::MainWindow) {
@@ -59,7 +72,10 @@ MainWindow::MainWindow(QWidget *parent, const char *config_file)
 	connect(
 		ui->lineEdit_template, &QLineEdit::textChanged, this, &MainWindow::printReplacedFilename);
 	auto spinchanged = static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged);
-	connect(ui->spin_counter, spinchanged, this, &MainWindow::printReplacedFilename);
+	connect(ui->spin_counter, spinchanged, this, [this]() {
+		if (ui->check_bids->isChecked()) buildBidsTemplate(); // run "none" (0) drops the run entity
+		printReplacedFilename();
+	});
 
 	// Signals for builder-related edits -> buildFilename
 	connect(ui->rootBrowseButton, &QPushButton::clicked, this, [this]() {
@@ -74,13 +90,17 @@ MainWindow::MainWindow(QWidget *parent, const char *config_file)
 	connect(ui->lineEdit_acq, &QLineEdit::editingFinished, this, &MainWindow::buildFilename);
 	connect(ui->input_blocktask, &QComboBox::currentTextChanged, this, &MainWindow::buildFilename);
 	connect(ui->input_modality, &QComboBox::currentTextChanged, this, &MainWindow::buildFilename);
+	connect(ui->lineEdit_suffix, &QLineEdit::editingFinished, this, &MainWindow::buildFilename);
+	connect(ui->check_sourcedata, &QCheckBox::toggled, this, &MainWindow::buildFilename);
 	connect(ui->check_bids, &QCheckBox::toggled, this, [this](bool checked) {
 		auto &box = *ui->lineEdit_template;
 		box.setReadOnly(checked);
+		// BIDS runs are optional: 0 ("none") leaves the run entity out.
+		ui->spin_counter->setMinimum(checked ? 0 : 1);
+		ui->spin_counter->setSpecialValueText(checked ? "none" : "");
 		if (checked) {
 			legacyTemplate = box.text();
-			box.setText(QDir::toNativeSeparators(
-				QStringLiteral("sub-%p/ses-%s/%m/sub-%p_ses-%s_task-%b[_acq-%a]_run-%r_%m.xdf")));
+			buildBidsTemplate();
 			ui->label_counter->setText("Run (%r)");
 		} else {
 			box.setText(QDir::toNativeSeparators(legacyTemplate));
@@ -99,12 +119,9 @@ MainWindow::MainWindow(QWidget *parent, const char *config_file)
 void MainWindow::statusUpdate() const {
 	if (currentRecording) {
 		auto elapsed = static_cast<int>(lsl::local_clock() - startTime);
-		QString recFilename = replaceFilename(QDir::cleanPath(ui->lineEdit_template->text()));
-		auto fileinfo = QFileInfo(QDir::cleanPath(ui->rootEdit->text()) + '/' + recFilename);
-		fileinfo.refresh();
-		auto size = fileinfo.size();
+		auto size = QFileInfo(recordingPath).size();
 		QString timeString = QStringLiteral("Recording to %1 (%2; %3kb)")
-								 .arg(QDir::toNativeSeparators(recFilename),
+								 .arg(QDir::toNativeSeparators(recordingPath),
 									 QTime(0,0).addSecs(elapsed).toString("hh:mm:ss"),
 									 QString::number(size / 1000));
 		statusBar()->showMessage(timeString);
@@ -130,12 +147,12 @@ void MainWindow::load_config(QString filename) {
 	updateStreamSelectionFromUi();
 	bool auto_start = false;
 	try {
-		QSettings pt(QDir::cleanPath(filename), QSettings::Format::IniFormat);
+		const auto pt = lslrecorder::Config::load(QFileInfo(QDir::cleanPath(filename)).filesystemFilePath());
 
 		// ----------------------------
 		// required streams
 		// ----------------------------
-		auto required = pt.value("RequiredStreams").toStringList();
+		auto required = qsList(pt.get_list("RequiredStreams"));
 		required.removeDuplicates();
 		missingStreams.clear();
 		for (const auto &name : required)
@@ -144,7 +161,7 @@ void MainWindow::load_config(QString filename) {
 		// ----------------------------
 		// online sync streams
 		// ----------------------------
-		QStringList onlineSyncStreams = pt.value("OnlineSync", QStringList()).toStringList();
+		QStringList onlineSyncStreams = qsList(pt.get_list("OnlineSync"));
 		for (QString &oss : onlineSyncStreams) {
 #if QT_VERSION >= QT_VERSION_CHECK(5,14,0)
 			auto skipEmpty = Qt::SkipEmptyParts;
@@ -175,8 +192,7 @@ void MainWindow::load_config(QString filename) {
 		// ----------------------------
 		// Block/Task Names
 		// ----------------------------
-		QStringList taskNames;
-		if (pt.contains("SessionBlocks")) { taskNames = pt.value("SessionBlocks").toStringList(); }
+		const QStringList taskNames = qsList(pt.get_list("SessionBlocks"));
 		ui->input_blocktask->clear();
 		ui->input_blocktask->insertItems(0, taskNames);
 
@@ -190,27 +206,19 @@ void MainWindow::load_config(QString filename) {
 			if (pt.contains("PathTemplate"))
 				throw std::runtime_error("StorageLocation cannot be used if PathTemplate is also specified.");
 
-			QString str_path = pt.value("StorageLocation").toString();
-			QString path_root;
-			auto index = str_path.indexOf('%');
-			if (index != -1) {
-				// When a % is encountered, the studyroot gets set to the
-				// longest path before the placeholder, e.g.
-				// foo/bar/baz%a/untitled.xdf gets split into
-				// foo/bar and baz%a/untitled.xdf
-				path_root = str_path.left(index);
-			} else {
-				// Otherwise, it's split into folder and constant filename
-				path_root = str_path;
-			}
-			studyRoot = QFileInfo(path_root).absolutePath();
-			legacyTemplate = str_path.remove(0, studyRoot.length() + 1);
-			// absolute path, nothing to be done
-			// studyRoot = QFileInfo(path_root).absolutePath();
+			// foo/bar/baz%a/untitled.xdf is split into foo/bar and baz%a/untitled.xdf
+			const auto location = lslrecorder::split_storage_location(pt.get("StorageLocation"));
+			studyRoot = qs(location.root);
+			legacyTemplate = qs(location.path_template);
 		}
 		// StudyRoot
-		if (pt.contains("StudyRoot")) { studyRoot = pt.value("StudyRoot").toString(); }
-		if (pt.contains("PathTemplate")) { legacyTemplate = pt.value("PathTemplate").toString(); }
+		if (pt.contains("StudyRoot")) { studyRoot = qs(pt.get("StudyRoot")); }
+		if (pt.contains("PathTemplate")) { legacyTemplate = qs(pt.get("PathTemplate")); }
+
+		// BIDS options (set before the BIDS checkbox so its template uses them)
+		ui->check_sourcedata->setChecked(pt.get_bool("BidsSourcedata", true));
+		ui->lineEdit_suffix->setText(qs(pt.get("BidsSuffix")));
+		runDigits = pt.get_int("BidsRunDigits", 2);
 
 		if (studyRoot.isEmpty())
 			studyRoot = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) +
@@ -228,7 +236,7 @@ void MainWindow::load_config(QString filename) {
 
 		// Append BIDS modalities to the default list.
 		ui->input_modality->insertItems(
-			ui->input_modality->count(), pt.value("BidsModalities", bids_modalities_default).toStringList());
+			ui->input_modality->count(), qsList(pt.get_list("BidsModalities", strList(bids_modalities_default))));
 		ui->input_modality->setCurrentIndex(0);
 
 		setFilenameDefaults();
@@ -236,35 +244,18 @@ void MainWindow::load_config(QString filename) {
 
 		// Remote Control Socket options
 		if (pt.contains("RCSPort")) {
-			int rcs_port = pt.value("RCSPort").toInt();
+			int rcs_port = pt.get_int("RCSPort", ui->rcsport->value());
 			ui->rcsport->setValue(rcs_port);
 			// In case it's already running (how?), stop the RCS listener.
 			ui->rcsCheckBox->setChecked(false);
 		}
 
 		if (pt.contains("RCSEnabled")) {
-			bool b_enable_rcs = pt.value("RCSEnabled").toBool();
+			bool b_enable_rcs = pt.get_bool("RCSEnabled", true);
 			ui->rcsCheckBox->setChecked(b_enable_rcs);
 		}
 
-		// Check the wild-card-replaced filename to see if it exists already.
-		// If it does then increment the exp number.
-		// We only do this on settings-load because manual spin changes might indicate purposeful
-		// overwriting.
-		QString recFilename = QDir::cleanPath(ui->lineEdit_template->text());
-		// Spin Number
-		if (recFilename.contains(counterPlaceholder())) {
-			// The template is relative to the study root.
-			const QDir root(QDir::cleanPath(ui->rootEdit->text()));
-			for (int i = 1; i < 1001; i++) {
-				ui->spin_counter->setValue(i);
-				if (!QFileInfo::exists(root.filePath(replaceFilename(recFilename)))) break;
-			}
-		}
-
-		if (pt.contains("AutoStart")) {
-			auto_start = pt.value("AutoStart").toBool();
-		}
+		auto_start = pt.get_bool("AutoStart", false);
 
 	} catch (std::exception &e) { qWarning() << "Problem parsing config file: " << e.what(); }
 	// std::cout << "refreshing streams ..." <<std::endl;
@@ -276,19 +267,30 @@ void MainWindow::load_config(QString filename) {
  }
 
 void MainWindow::save_config(QString filename) {
+	if (filename.isEmpty()) return; // file dialog cancelled
 	updateStreamSelectionFromUi();
-	QSettings settings(filename, QSettings::Format::IniFormat);
-	settings.setValue("StudyRoot", QDir::cleanPath(ui->rootEdit->text()));
-	if (!ui->check_bids->isChecked())
-		settings.setValue("PathTemplate", QDir::cleanPath(ui->lineEdit_template->text()));
+	const auto path = QFileInfo(filename).filesystemFilePath();
+	auto settings = lslrecorder::Config::load(path); // keep the keys this window does not manage
+	settings.remove("StorageLocation"); // superseded by StudyRoot (+ PathTemplate)
+	settings.set("StudyRoot", str(QDir::cleanPath(ui->rootEdit->text())));
+	if (ui->check_bids->isChecked())
+		settings.remove("PathTemplate");
+	else
+		settings.set("PathTemplate", str(QDir::cleanPath(ui->lineEdit_template->text())));
+	settings.set("BidsSourcedata", ui->check_sourcedata->isChecked() ? "1" : "0");
+	settings.set("BidsSuffix", str(ui->lineEdit_suffix->text().trimmed()));
 	// Save only the selected streams, whether currently available or missing.
 	QStringList requiredStreams = selectedMissingStreams();
 	for (auto &k : knownStreams) {
 		if (k.checked) { requiredStreams.append(k.listName()); }
 	}
 	qInfo() << selectedMissingStreams();
-	settings.setValue("RequiredStreams", requiredStreams);
-	// Stub.
+	settings.set_list("RequiredStreams", strList(requiredStreams));
+	try {
+		settings.save(path);
+	} catch (const std::exception &e) {
+		QMessageBox::warning(this, "Cannot save configuration", QString::fromUtf8(e.what()));
+	}
 }
 
 QString info_to_listName(const lsl::stream_info& info) {
@@ -483,6 +485,11 @@ MainWindow::StartResult MainWindow::startRecording() {
 			}
 		}
 
+		if (ui->check_bids->isChecked()) {
+			buildBidsTemplate(); // pick up fields edited without leaving the input box
+			if (!checkBidsLabels()) return StartResult::Failed;
+		}
+
 		// don't hide critical errors.
 		QString recFilename = replaceFilename(QDir::cleanPath(ui->lineEdit_template->text()));
 		if (recFilename.isEmpty()) {
@@ -496,41 +503,23 @@ MainWindow::StartResult MainWindow::startRecording() {
 			return StartResult::Failed;
 		}
 		recFilename.prepend(QDir::cleanPath(ui->rootEdit->text()) + '/');
+		const auto recPath = QFileInfo(recFilename).filesystemFilePath();
 
-		QFileInfo recFileInfo(recFilename);
-		if (recFileInfo.exists()) {
-			if (recFileInfo.isDir()) {
-				QMessageBox::warning(
-					this, "Error", "Recording path already exists and is a directory");
-				return StartResult::Failed;
-			}
-			QString rename_to = recFileInfo.absolutePath() + '/' + recFileInfo.baseName() +
-								"_old%1." + recFileInfo.suffix();
-			// search for highest _oldN
-			int i = 1;
-			while (QFileInfo::exists(rename_to.arg(i))) i++;
-			QString newname = rename_to.arg(i);
-			if (!QFile::rename(recFileInfo.absoluteFilePath(), newname)) {
-				QMessageBox::warning(this, "Permissions issue",
-					"Cannot rename the file " + recFilename + " to " + newname);
-				return StartResult::Failed;
-			}
-			qInfo() << "Moved existing file to " << newname;
-			recFileInfo.refresh();
-		}
-
-		// regardless, we need to create the directory if it doesn't exist
-		if (!recFileInfo.dir().mkpath(".")) {
-			QMessageBox::warning(this, "Permissions issue",
-				"Can not create the directory " + recFileInfo.dir().path() +
-					". Please check your permissions.");
+		// Never overwrite: an existing file is renamed to <name>_oldN.<ext>.
+		try {
+			if (const auto moved = lslrecorder::prepare_output_path(
+					recPath, lslrecorder::CollisionPolicy::RenameExisting))
+				qInfo() << "Moved existing file to " << QString::fromStdU16String(moved->u16string());
+		} catch (const std::exception &e) {
+			QMessageBox::warning(this, "Cannot prepare the recording file", QString::fromUtf8(e.what()));
 			return StartResult::Failed;
 		}
 
 		qInfo() << "Missing: " << selectedMissing;
 
-		currentRecording = std::make_unique<recording>(recFileInfo.filesystemFilePath(),
+		currentRecording = std::make_unique<recording>(recPath,
 			requestedAndAvailableStreams, watchfor, syncOptionsByStreamName, true);
+		recordingPath = recFilename;
 		ui->stopButton->setEnabled(true);
 		ui->startButton->setEnabled(false);
 		startTime = (int)lsl::local_clock();
@@ -612,14 +601,16 @@ MainWindow::SelectResult MainWindow::selectStreams(const QString &query) {
 
 void MainWindow::setFilenameDefaults() {
 	if (ui->lineEdit_participant->text().isEmpty()) { ui->lineEdit_participant->setText("P001"); }
-	if (ui->lineEdit_session->text().isEmpty()) { ui->lineEdit_session->setText("S001"); }
+	// BIDS sessions are optional: an empty session is left out of the path.
+	if (!ui->check_bids->isChecked() && ui->lineEdit_session->text().isEmpty())
+		ui->lineEdit_session->setText("S001");
 	if (ui->input_blocktask->currentText().isEmpty()) {
 		ui->input_blocktask->setCurrentText("Default");
 	}
 }
 
 void MainWindow::buildBidsTemplate() {
-	// path/to/CurrentStudy/sub-%p/ses-%s/eeg/sub-%p_ses-%s_task-%b[_acq-%a]_run-%r_eeg.xdf
+	// [sourcedata/]sub-%p[/ses-%s]/%m/sub-%p[_ses-%s]_task-%b[_acq-%a][_run-%r]_<suffix>.xdf
 	setFilenameDefaults();
 
 	// BIDS modality selection
@@ -628,15 +619,59 @@ void MainWindow::buildBidsTemplate() {
 		ui->input_modality->setCurrentIndex(0);
 	}
 
-	// Folder hierarchy
-	QStringList fileparts{"sub-%p", "ses-%s", "%m"};
+	ui->lineEdit_template->setText(QDir::toNativeSeparators(
+		qs(lslrecorder::bids_template(templateFields(), bidsOptions()))));
+}
 
-	// filename
-	QString fname = "sub-%p_ses-%s_task-%b";
-	if (!ui->lineEdit_acq->text().isEmpty()) { fname.append("_acq-%a"); }
-	fname.append("_run-%r_%m.xdf");
-	fileparts << fname;
-	ui->lineEdit_template->setText(QDir::toNativeSeparators(fileparts.join('/')));
+lslrecorder::TemplateFields MainWindow::templateFields() const {
+	lslrecorder::TemplateFields f;
+	f.participant = str(ui->lineEdit_participant->text());
+	f.session = str(ui->lineEdit_session->text());
+	f.task = str(ui->input_blocktask->currentText());
+	f.acquisition = str(ui->lineEdit_acq->text());
+	f.datatype = str(ui->input_modality->currentText());
+	const int counter = ui->spin_counter->value();
+	if (!ui->check_bids->isChecked())
+		f.number = counter;
+	else if (counter > 0)
+		f.run = counter;
+	f.run_width = runDigits;
+	return f;
+}
+
+lslrecorder::BidsOptions MainWindow::bidsOptions() const {
+	lslrecorder::BidsOptions o;
+	o.use_sourcedata = ui->check_sourcedata->isChecked();
+	o.suffix = str(ui->lineEdit_suffix->text().trimmed());
+	return o;
+}
+
+// Returns false if the user cancels. Remote control records with the names it was given.
+bool MainWindow::checkBidsLabels() {
+	const auto problems = lslrecorder::validate_bids(templateFields(), bidsOptions());
+	if (problems.empty()) return true;
+	const QStringList lines = qsList(problems);
+	qWarning() << "File name is not BIDS-compliant:" << lines;
+	if (hideWarnings) return true;
+	QMessageBox box(QMessageBox::Warning, "Not BIDS-compliant",
+		"The file name is not BIDS-compliant:\n- " + lines.join("\n- "), QMessageBox::Cancel, this);
+	const auto *fix = box.addButton("Fix names", QMessageBox::AcceptRole);
+	const auto *ignore = box.addButton("Record anyway", QMessageBox::DestructiveRole);
+	box.setDefaultButton(QMessageBox::Cancel);
+	box.exec();
+	if (box.clickedButton() == ignore) return true;
+	if (box.clickedButton() != fix) return false;
+	const auto clean = [](const QString &label, const char *prefix) {
+		return qs(lslrecorder::sanitize_label(str(label), prefix));
+	};
+	ui->lineEdit_participant->setText(clean(ui->lineEdit_participant->text(), "sub"));
+	ui->lineEdit_session->setText(clean(ui->lineEdit_session->text(), "ses"));
+	ui->lineEdit_acq->setText(clean(ui->lineEdit_acq->text(), "acq"));
+	ui->lineEdit_suffix->setText(clean(ui->lineEdit_suffix->text(), ""));
+	ui->input_modality->setCurrentText(clean(ui->input_modality->currentText(), ""));
+	ui->input_blocktask->setCurrentText(clean(ui->input_blocktask->currentText(), "task"));
+	buildFilename(); // fills required defaults and re-checks the run for the new names
+	return checkBidsLabels();
 }
 
 void MainWindow::buildFilename() {
@@ -650,10 +685,13 @@ void MainWindow::buildFilename() {
 	if (tpl.contains(counterPlaceholder())) {
 		// The template is relative to the study root.
 		const QDir root(QDir::cleanPath(ui->rootEdit->text()));
-		for (int i = 1; i < 1001; i++) {
-			ui->spin_counter->setValue(i);
-			if (!QFileInfo::exists(root.filePath(replaceFilename(tpl)))) break;
-		}
+		auto fields = templateFields();
+		const bool bids = ui->check_bids->isChecked();
+		ui->spin_counter->setValue(lslrecorder::find_next_free_run([&](int run) {
+			(bids ? fields.run : fields.number) = run;
+			return QFileInfo(root.filePath(qs(lslrecorder::expand_template(str(tpl), fields))))
+				.filesystemFilePath();
+		}));
 	}
 	// Sometimes lineEdit_template doesn't change so printReplacedFilename isn't triggered.
 	// So trigger manually.
@@ -661,29 +699,8 @@ void MainWindow::buildFilename() {
 }
 
 QString MainWindow::replaceFilename(QString fullfile) const {
-	// Replace wildcards.
-	// There are two different wildcard formats: legacy, BIDS
-
-	// Legacy takes the form path/to/study/exp%n/%b.xdf
-	// Where %n will be replaced by the contents of the spin_counter widget
-	// and %b will be replaced by the contents of the blockList widget.
-	fullfile.replace("%b", ui->input_blocktask->currentText());
-
-	// BIDS
-	// See https://docs.google.com/document/d/1ArMZ9Y_quTKXC-jNXZksnedK2VHHoKP3HCeO5HPcgLE/
-	// path/to/study/sub-<participant_label>/ses-<session_label>/eeg/sub-<participant_label>_ses-<session_label>_task-<task_label>[_acq-<acq_label>]_run-<run_index>_eeg.xdf
-	// path/to/study/sub-%p/ses-%s/eeg/sub-%p_ses-%s_task-%b[_acq-%a]_run-%r_eeg.xdf
-	// %b already replaced above.
-	fullfile.replace("%p", ui->lineEdit_participant->text());
-	fullfile.replace("%s", ui->lineEdit_session->text());
-	fullfile.replace("%a", ui->lineEdit_acq->text());
-	fullfile.replace("%m", ui->input_modality->currentText());
-
-	// Replace either %r or %n with the counter
-	QString run = QString("%1").arg(ui->spin_counter->value(), 3, 10, QChar('0'));
-	fullfile.replace(counterPlaceholder(), run);
-
-	return fullfile.trimmed();
+	// Legacy: exp%n/%b.xdf (%n = counter); BIDS: see buildBidsTemplate() (%r = run).
+	return qs(lslrecorder::expand_template(str(fullfile), templateFields()));
 }
 
 /**
@@ -851,6 +868,8 @@ void MainWindow::rcsUpdateFilename(QString s) {
 			ui->lineEdit_session->setText(value);
 		} else if (option.toLower() == "acquisition") {
 			ui->lineEdit_acq->setText(value);
+		} else if (option.toLower() == "suffix") {
+			ui->lineEdit_suffix->setText(value);
 		} else if (option.toLower() == "modality") {
 			if (ui->input_modality->findText(value.toLower()) != -1)
 				ui->input_modality->setCurrentIndex(ui->input_modality->findText(value.toLower()));
@@ -860,6 +879,8 @@ void MainWindow::rcsUpdateFilename(QString s) {
 			}
 		}
 	}
+	// The BIDS template includes only the entities that are set, so rebuild it.
+	if (ui->check_bids->isChecked()) buildBidsTemplate();
 	if (run) ui->spin_counter->setValue(*run);
 	// to make sure all the values are updated.
 	printReplacedFilename();
