@@ -2,12 +2,6 @@
 //#include "conversions.h"
 
 #include <set>
-#include <sstream>
-#ifdef XDFZ_SUPPORT
-#include <boost/algorithm/string/predicate.hpp>
-#include <boost/iostreams/device/file_descriptor.hpp>
-#include <boost/iostreams/filter/zlib.hpp>
-#endif
 
 // Thread utilities
 using Clock = std::chrono::high_resolution_clock;
@@ -88,10 +82,10 @@ inline void timed_join_or_detach(
 	}
 }
 
-recording::recording(const std::filesystem::path &filename, const std::vector<lsl::stream_info> &streams,
-	const std::vector<std::string> &watchfor, std::map<std::string, int> syncOptions,
-	bool collect_offsets)
-	: file_(filename), offsets_enabled_(collect_offsets), unsorted_(false), streamid_(0),
+recording::recording(std::unique_ptr<lslrecorder::IDataWriter> writer,
+	const std::vector<lsl::stream_info> &streams, const std::vector<std::string> &watchfor,
+	std::map<std::string, int> syncOptions, bool collect_offsets)
+	: writer_(std::move(writer)), offsets_enabled_(collect_offsets), streamid_(0),
 	  shutdown_(false), headers_to_finish_(0), streaming_to_finish_(0),
 	  sync_options_by_stream_(std::move(syncOptions)) {
 	// create a recording thread for each stream
@@ -118,6 +112,7 @@ recording::~recording() {
 			boundary_thread_->detach();
 		}
 		std::cout << "Closing the file." << std::endl;
+		writer_->close();
 	} catch (std::exception &e) {
 		std::cout << "Error while closing the recording: " << e.what() << std::endl;
 	}
@@ -165,10 +160,22 @@ void recording::record_from_query_results(const std::string &query) {
 	}
 }
 
+static lslrecorder::ChannelFormat to_format(lsl::channel_format_t format, const std::string &name) {
+	using lslrecorder::ChannelFormat;
+	switch (format) {
+	case lsl::cf_int8: return ChannelFormat::Int8;
+	case lsl::cf_int16: return ChannelFormat::Int16;
+	case lsl::cf_int32: return ChannelFormat::Int32;
+	case lsl::cf_float32: return ChannelFormat::Float32;
+	case lsl::cf_double64: return ChannelFormat::Double64;
+	case lsl::cf_string: return ChannelFormat::String;
+	default: throw std::runtime_error("Unsupported channel format in stream " + name);
+	}
+}
+
 void recording::record_from_streaminfo(const lsl::stream_info &src, bool phase_locked) {
 	try {
-		double first_timestamp, last_timestamp;
-		uint64_t sample_count = 0;
+		lslrecorder::StreamSummary summary;
 		// obtain a fresh streamid
 		streamid_t streamid = fresh_streamid();
 
@@ -191,8 +198,11 @@ void recording::record_from_streaminfo(const lsl::stream_info &src, bool phase_l
 					" is taking relatively long; collection from this stream will be delayed.");
 			}
 
-			// retrieve the stream header & get its XML version
-			file_.write_stream_header(streamid, in->info().as_xml());
+			// retrieve the stream header
+			const lsl::stream_info info = in->info();
+			writer_->register_stream({streamid, info.name(), info.type(), info.source_id(),
+				static_cast<uint32_t>(info.channel_count()), info.nominal_srate(),
+				to_format(info.channel_format(), info.name()), info.as_xml()});
 			say("Received header for stream " + src.name() + ".");
 
 			leave_headers_phase(phase_locked);
@@ -212,38 +222,15 @@ void recording::record_from_streaminfo(const lsl::stream_info &src, bool phase_l
 			enter_streaming_phase(phase_locked);
 			say("Started data collection for stream " + src.name() + ".");
 
-			const double nominal_srate = in->info().nominal_srate();
-
 			// now write the actual sample chunks...
 			switch (src.channel_format()) {
-			case lsl::cf_int8:
-				typed_transfer_loop<char>(streamid, nominal_srate, in, first_timestamp,
-					last_timestamp, sample_count);
-				break;
-			case lsl::cf_int16:
-				typed_transfer_loop<int16_t>(streamid, nominal_srate, in, first_timestamp,
-					last_timestamp, sample_count);
-				break;
-			case lsl::cf_int32:
-				typed_transfer_loop<int32_t>(streamid, nominal_srate, in, first_timestamp,
-					last_timestamp, sample_count);
-				break;
-			case lsl::cf_float32:
-				typed_transfer_loop<float>(streamid, nominal_srate, in, first_timestamp,
-					last_timestamp, sample_count);
-				break;
-			case lsl::cf_double64:
-				typed_transfer_loop<double>(streamid, nominal_srate, in, first_timestamp,
-					last_timestamp, sample_count);
-				break;
-			case lsl::cf_string:
-				typed_transfer_loop<std::string>(streamid, nominal_srate, in,
-					first_timestamp, last_timestamp, sample_count);
-				break;
-			default:
-				// unsupported channel format
-				throw std::runtime_error(
-					std::string("Unsupported channel format in stream ") += src.name());
+			case lsl::cf_int8: typed_transfer_loop<char>(streamid, in, summary); break;
+			case lsl::cf_int16: typed_transfer_loop<int16_t>(streamid, in, summary); break;
+			case lsl::cf_int32: typed_transfer_loop<int32_t>(streamid, in, summary); break;
+			case lsl::cf_float32: typed_transfer_loop<float>(streamid, in, summary); break;
+			case lsl::cf_double64: typed_transfer_loop<double>(streamid, in, summary); break;
+			case lsl::cf_string: typed_transfer_loop<std::string>(streamid, in, summary); break;
+			default: break; // rejected by to_format() above
 			}
 
 			leave_streaming_phase(phase_locked);
@@ -256,24 +243,12 @@ void recording::record_from_streaminfo(const lsl::stream_info &src, bool phase_l
 		try {
 			enter_footers_phase(phase_locked);
 
-			// now generate the [StreamFooter] contents
-			std::ostringstream footer;
-			footer.precision(16);
-			// [Content]
-			footer << "<?xml version=\"1.0\"?><info><first_timestamp>" << first_timestamp
-				   << "</first_timestamp><last_timestamp>" << last_timestamp
-				   << "</last_timestamp><sample_count>" << sample_count << "</sample_count>";
-			footer << "<clock_offsets>";
 			{
-				// including the clock_offset list
 				std::lock_guard<std::mutex> lock(offset_mut_);
-				for (const auto pair : offset_lists_[streamid]) {
-					footer << "<offset><time>" << pair.first << "</time><value>" << pair.second
-						   << "</value></offset>";
-				}
-				footer << "</clock_offsets></info>";
+				for (const auto &[time, value] : offset_lists_[streamid])
+					summary.clock_offsets.push_back({time, value});
 			}
-			file_.write_stream_footer(streamid, footer.str());
+			writer_->finalize_stream(streamid, summary);
 
 			say("Wrote footer for stream " + src.name() + ".");
 			leave_footers_phase(phase_locked);
@@ -292,7 +267,7 @@ void recording::record_boundaries() {
 		while (!shutdown_) {
 			std::this_thread::sleep_for(std::chrono::milliseconds(500));
 			if (Clock::now() > next_boundary) {
-				file_.write_boundary_chunk();
+				writer_->checkpoint();
 				next_boundary = Clock::now() + boundary_interval;
 			}
 		}
@@ -317,7 +292,7 @@ void recording::record_offsets(
 						  << std::endl;
 				continue;
 			}
-			file_.write_stream_offset(streamid, now, offset);
+			writer_->write_clock_offset(streamid, now, offset);
 			// also append to the offset lists
 			std::lock_guard<std::mutex> lock(offset_mut_);
 			offset_lists_[streamid].emplace_back(now - offset, offset);
@@ -371,46 +346,46 @@ void recording::enter_footers_phase(bool phase_locked) {
 }
 
 template <class T>
-void recording::typed_transfer_loop(streamid_t streamid, double srate, const inlet_p &in,
-	double &first_timestamp, double &last_timestamp, uint64_t &sample_count) {
+void recording::write_chunk(
+	streamid_t streamid, const std::vector<double> &timestamps, const std::vector<T> &chunk) {
+	if (timestamps.empty()) return;
+	if constexpr (std::is_same_v<T, std::string>)
+		writer_->write_strings(streamid, timestamps, chunk);
+	else
+		writer_->write_samples(streamid, timestamps, chunk.data());
+}
+
+template <class T>
+void recording::typed_transfer_loop(
+	streamid_t streamid, const inlet_p &in, lslrecorder::StreamSummary &summary) {
 	// optionally start an offset collection thread for this stream
 	std::atomic<bool> offset_shutdown{false};
 	thread_p offset_thread(offsets_enabled_ ? new std::thread(&recording::record_offsets, this,
 												  streamid, in, std::ref(offset_shutdown))
 											: nullptr);
 	try {
-		double sample_interval = srate ? 1.0 / srate : 0;
-
 		// temporary data
 		std::vector<T> chunk;
 		std::vector<double> timestamps;
 
 		// Pull the first sample
-		first_timestamp = 0.0;
-		while(!shutdown_ && first_timestamp == 0.0)
-			first_timestamp = last_timestamp = in->pull_sample(chunk, 4.0);
+		double first_timestamp = 0.0;
+		while (!shutdown_ && first_timestamp == 0.0) first_timestamp = in->pull_sample(chunk, 4.0);
 		if (!shutdown_) {
 			timestamps.push_back(first_timestamp);
-			file_.write_data_chunk(streamid, timestamps, chunk, (uint32_t)in->get_channel_count());
-			sample_count += timestamps.size();
+			write_chunk(streamid, timestamps, chunk);
+			summary.first_timestamp = summary.last_timestamp = first_timestamp;
+			summary.sample_count = 1;
 		}
 
 		auto next_pull = Clock::now();
 		while (!shutdown_) {
 			// get a chunk from the stream
 			in->pull_chunk_multiplexed(chunk, &timestamps, 1e-6);
-			// for each sample...
-			for (double &ts : timestamps) {
-				// if the time stamp can be deduced from the previous one...
-				if (last_timestamp + sample_interval == ts) {
-					last_timestamp = ts;
-					ts = 0;
-				} else
-					last_timestamp = ts;
-			}
-			// write the actual chunk
-			file_.write_data_chunk(streamid, timestamps, chunk, in->get_channel_count());
-			sample_count += timestamps.size();
+			// write the actual chunk (writers receive raw timestamps; XDF deduces its own)
+			write_chunk(streamid, timestamps, chunk);
+			if (!timestamps.empty()) summary.last_timestamp = timestamps.back();
+			summary.sample_count += timestamps.size();
 
 			next_pull += chunk_interval;
 			std::this_thread::sleep_until(next_pull);

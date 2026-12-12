@@ -34,7 +34,17 @@ XDFWriter::XDFWriter(const std::filesystem::path &filename)
 	if (boost::iends_with(filename.native(), std::filesystem::path(".xdfz").native()))
 		file_.push(boost::iostreams::zlib_compressor());
 	file_.push(output_);
+	const bool opened = output_.is_open();
+#else
+	const bool opened = file_.is_open();
 #endif
+	if (!opened) {
+		const auto name = filename.u8string();
+		throw std::runtime_error(
+			"Cannot create the recording file " + std::string(name.begin(), name.end()));
+	}
+	// Report write errors (e.g. a full disk) instead of silently losing data.
+	file_.exceptions(std::ios::badbit | std::ios::failbit);
 	// [MagicCode]
 	file_ << "XDF:";
 	// [FileHeader] chunk
@@ -45,6 +55,21 @@ XDFWriter::XDFWriter(const std::filesystem::path &filename)
 	header << "\n    <datetime>" << std::put_time(std::localtime(&now), "%FT%T%z") << "</datetime>";
 	header << "\n  </info>";
 	_write_chunk(chunk_tag_t::fileheader, header.str());
+}
+
+void XDFWriter::flush() {
+	std::lock_guard<std::mutex> lock(write_mut);
+	file_.flush();
+}
+
+void XDFWriter::close() {
+	std::lock_guard<std::mutex> lock(write_mut);
+#ifdef XDFZ_SUPPORT
+	file_.reset(); // flushes and closes the compressor chain
+	output_.close();
+#else
+	file_.close();
+#endif
 }
 
 void XDFWriter::_write_chunk(

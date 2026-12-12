@@ -22,6 +22,7 @@ using QRegExp = QRegularExpression;
 #include "recording.h"
 #include "tcpinterface.h"
 #include <lslrecorder/config.hpp>
+#include <lslrecorder/xdf_writer.hpp>
 
 const QStringList bids_modalities_default = QStringList({"eeg", "ieeg", "meg", "beh", "motion", "nirs"});
 
@@ -517,8 +518,15 @@ MainWindow::StartResult MainWindow::startRecording() {
 
 		qInfo() << "Missing: " << selectedMissing;
 
-		currentRecording = std::make_unique<recording>(recPath,
-			requestedAndAvailableStreams, watchfor, syncOptionsByStreamName, true);
+		try {
+			auto writer = std::make_unique<lslrecorder::XdfDataWriter>();
+			writer->open(recPath);
+			currentRecording = std::make_unique<recording>(std::move(writer),
+				requestedAndAvailableStreams, watchfor, syncOptionsByStreamName, true);
+		} catch (const std::exception &e) {
+			QMessageBox::critical(this, "Cannot start the recording", QString::fromUtf8(e.what()));
+			return StartResult::Failed;
+		}
 		recordingPath = recFilename;
 		ui->stopButton->setEnabled(true);
 		ui->startButton->setEnabled(false);

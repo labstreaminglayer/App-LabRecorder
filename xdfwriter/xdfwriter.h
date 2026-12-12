@@ -49,8 +49,15 @@ public:
 	/**
 	 * @brief XDFWriter Construct a XDFWriter object
 	 * @param filename  Filename to write to
+	 * @throws std::runtime_error if the file cannot be created; later write errors throw
+	 * std::ios_base::failure
 	 */
 	XDFWriter(const std::filesystem::path &filename);
+
+	/// Flush buffered chunks to the operating system.
+	void flush();
+	/// Flush and close the file. Later writes throw.
+	void close();
 
 	template <typename T>
 	void write_data_chunk(streamid_t streamid, const std::vector<double> &timestamps,
