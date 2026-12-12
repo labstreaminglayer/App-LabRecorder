@@ -7,6 +7,7 @@
 # Features:
 #   - Multi-platform builds (Linux, macOS, Windows)
 #   - Qt6 integration
+#   - CLI-only builds on runners without Qt (LabRecorderCLI and liblslrecorder must stay Qt-free)
 #   - Automatic liblsl fetch via FetchContent
 #   - CPack packaging
 #   - macOS code signing and notarization (on release or manual run)
@@ -42,6 +43,9 @@ jobs:
           - { name: "Ubuntu 24.04", os: ubuntu-24.04 }
           - { name: "macOS", os: macos-15, cmake_extra: '-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"' }
           - { name: "Windows", os: windows-latest }
+          - { name: "Ubuntu 24.04 (CLI only)", os: ubuntu-24.04, gui: "OFF" }
+          - { name: "macOS (CLI only)", os: macos-15, gui: "OFF", cmake_extra: '-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"' }
+          - { name: "Windows (CLI only)", os: windows-latest, gui: "OFF" }
 
     steps:
       - name: Checkout
@@ -60,12 +64,13 @@ jobs:
       # Install Qt6 (6.8 LTS across all platforms)
       # -----------------------------------------------------------------------
       - name: Install Linux dependencies
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.config.gui != 'OFF'
         run: |
           sudo apt-get update
           sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0
 
       - name: Install Qt
+        if: matrix.config.gui != 'OFF'
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.*'
@@ -80,6 +85,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }}
           -DCMAKE_INSTALL_PREFIX=${{ github.workspace }}/install
           -DLSL_FETCH_IF_MISSING=ON
+          -DLABRECORDER_BUILD_GUI=${{ matrix.config.gui || 'ON' }}
           ${{ matrix.config.cmake_extra }}
 
       # -----------------------------------------------------------------------
@@ -87,6 +93,24 @@ jobs:
       # -----------------------------------------------------------------------
       - name: Build
         run: cmake --build build --config ${{ env.BUILD_TYPE }} --parallel
+
+      # -----------------------------------------------------------------------
+      # Unit tests (pure C++)
+      # -----------------------------------------------------------------------
+      - name: Unit tests
+        run: ctest --test-dir build -C ${{ env.BUILD_TYPE }} --output-on-failure
+
+      # -----------------------------------------------------------------------
+      # The CLI must not link Qt, even when built alongside the GUI
+      # -----------------------------------------------------------------------
+      - name: Audit CLI dependencies
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "macOS" ]]; then deps=$(otool -L build/LabRecorderCLI | tail -n +2)
+          else deps=$(ldd build/LabRecorderCLI); fi
+          echo "$deps"
+          if grep -qi 'qt' <<< "$deps"; then echo "::error::LabRecorderCLI links Qt"; exit 1; fi
 
       # -----------------------------------------------------------------------
       # Install
@@ -113,6 +137,7 @@ jobs:
       # Package
       # -----------------------------------------------------------------------
       - name: Package
+        if: matrix.config.gui != 'OFF'
         run: cpack -C ${{ env.BUILD_TYPE }}
         working-directory: build
 
@@ -120,6 +145,7 @@ jobs:
       # Upload Artifacts
       # -----------------------------------------------------------------------
       - name: Upload Artifacts
+        if: matrix.config.gui != 'OFF'
         uses: actions/upload-artifact@v7
         with:
           name: package-${{ matrix.config.os }}

@@ -1,7 +1,11 @@
 #include "mainwindow.h"
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QDir>
 #include <QFile>
+#include <QLineEdit>
+#include <QSpinBox>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QUuid>
@@ -144,6 +148,48 @@ public:
 			"Selecting source B erased the pending selection of source A");
 	}
 
+	static void filenames(const QString &configPath, const QString &root) {
+		QSettings config(configPath, QSettings::IniFormat);
+		config.clear();
+		config.setValue("StudyRoot", root);
+		config.setValue("RCSEnabled", false);
+		config.setValue("SessionBlocks", QStringList{"Rest", "Task 2"});
+		config.sync();
+		MainWindow window(nullptr, configPath.toUtf8().constData());
+		const auto *tpl = window.findChild<QLineEdit *>("lineEdit_template");
+		auto *spin = window.findChild<QSpinBox *>("spin_counter");
+		const auto path = [&] { return QDir::fromNativeSeparators(window.replaceFilename(tpl->text())); };
+		require(window.findChild<QCheckBox *>("check_bids")->isChecked(), "BIDS is not the default");
+		require(QDir::fromNativeSeparators(tpl->text()) ==
+			"sourcedata/sub-%p/%m/sub-%p_task-%b_run-%r_%m.xdf", "Wrong default BIDS template");
+		require(path() == "sourcedata/sub-P001/eeg/sub-P001_task-Rest_run-01_eeg.xdf",
+			"Wrong default BIDS path");
+		window.rcsUpdateFilename("filename {session:S1} {run:3} {suffix:physio} {modality:beh}");
+		require(path() == "sourcedata/sub-P001/ses-S1/beh/sub-P001_ses-S1_task-Rest_run-03_physio.xdf",
+			"Remote filename options did not update the BIDS path");
+		spin->setValue(0);
+		require(path() == "sourcedata/sub-P001/ses-S1/beh/sub-P001_ses-S1_task-Rest_physio.xdf",
+			"Run 'none' did not drop the run entity");
+		spin->setValue(1);
+		QDir(root).mkpath("sourcedata/sub-P001/ses-S1/beh");
+		require(QFile(root + "/" + path()).open(QIODevice::WriteOnly), "Cannot create a recording");
+		window.buildFilename();
+		require(spin->value() == 2, "Run did not skip an existing recording");
+
+		window.save_config(configPath);
+		QSettings saved(configPath, QSettings::IniFormat);
+		require(saved.value("StudyRoot").toString() == root && !saved.contains("PathTemplate") &&
+			saved.value("BidsSuffix").toString() == "physio" &&
+			saved.value("SessionBlocks").toStringList() == QStringList({"Rest", "Task 2"}),
+			"Saved config is not readable by QSettings");
+
+		saved.setValue("PathTemplate", "exp%n/%p_%s_%b.xdf");
+		saved.sync();
+		window.findChild<QLineEdit *>("lineEdit_session")->clear();
+		window.load_config(configPath);
+		require(path() == "exp001/P001_S001_Rest.xdf", "Wrong legacy template path");
+	}
+
 	static void watchlistIdentity(const QString &configPath) {
 		MainWindow window(nullptr, configPath.toUtf8().constData());
 		// Also exercise metadata quoting and the empty-ID fallback without live discovery.
@@ -191,6 +237,7 @@ int main(int argc, char **argv) {
 	run("source IDs after refresh", [&] { StreamSelectionTest::sourceIds(configPath); });
 	run("missing stream selection", [&] { StreamSelectionTest::missingSelection(configPath, temp.path()); });
 	run("reconnect identity", [&] { StreamSelectionTest::reconnectIdentity(configPath); });
+	run("filenames", [&] { StreamSelectionTest::filenames(configPath, temp.path()); });
 	run("watchlist identity", [&] { StreamSelectionTest::watchlistIdentity(configPath); });
 	return failures ? 1 : 0;
 }

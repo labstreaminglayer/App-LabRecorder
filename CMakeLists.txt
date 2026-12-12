@@ -142,11 +142,9 @@ endif()
 # =============================================================================
 # Qt6 (for GUI build only)
 # =============================================================================
+# AUTOMOC/AUTOUIC/AUTORCC are enabled per GUI target below so Qt tooling never touches
+# liblslrecorder, xdfwriter or LabRecorderCLI.
 if(LABRECORDER_BUILD_GUI)
-    set(CMAKE_AUTOMOC ON)
-    set(CMAKE_AUTORCC ON)
-    set(CMAKE_AUTOUIC ON)
-
     find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network)
 
     # macOS: Work around deprecated AGL framework issue in some Qt6 builds
@@ -176,6 +174,9 @@ LSL_configure_rpath()
 # xdfwriter library
 add_subdirectory(xdfwriter)
 
+# liblslrecorder core library (pure C++20, no Qt)
+add_subdirectory(libs/lslrecorder)
+
 # GUI application
 if(LABRECORDER_BUILD_GUI)
     qt_add_executable(${PROJECT_NAME} MACOSX_BUNDLE WIN32
@@ -190,6 +191,7 @@ if(LABRECORDER_BUILD_GUI)
     )
 
     target_link_libraries(${PROJECT_NAME} PRIVATE
+        LSLRecorder::core
         xdfwriter
         Qt6::Core
         Qt6::Widgets
@@ -209,7 +211,10 @@ if(LABRECORDER_BUILD_GUI)
         src/tcpinterface.h
     )
     target_link_libraries(teststreamselection PRIVATE
-        xdfwriter Qt6::Core Qt6::Widgets Qt6::Network Threads::Threads LSL::lsl
+        LSLRecorder::core xdfwriter Qt6::Core Qt6::Widgets Qt6::Network Threads::Threads LSL::lsl
+    )
+    set_target_properties(${PROJECT_NAME} teststreamselection PROPERTIES
+        AUTOMOC ON AUTOUIC ON AUTORCC ON
     )
 
     # macOS bundle configuration
@@ -231,6 +236,18 @@ target_link_libraries(${PROJECT_NAME}CLI PRIVATE
     Threads::Threads
     LSL::lsl
 )
+
+# =============================================================================
+# Tests (pure C++, no Qt): ctest --test-dir build -C Release
+# =============================================================================
+if(PROJECT_IS_TOP_LEVEL)
+    enable_testing()
+    foreach(_test IN ITEMS path_resolver config)
+        add_executable(test_${_test} tests/unit/test_${_test}.cpp)
+        target_link_libraries(test_${_test} PRIVATE LSLRecorder::core)
+        add_test(NAME ${_test} COMMAND test_${_test})
+    endforeach()
+endif()
 
 # =============================================================================
 # Copy config file to build directory for testing

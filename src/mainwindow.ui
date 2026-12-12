@@ -235,7 +235,34 @@
           </property>
          </widget>
         </item>
+        <item row="2" column="2">
+         <widget class="QCheckBox" name="check_sourcedata">
+          <property name="toolTip">
+           <string>Store recordings under sourcedata/ (XDF is not a BIDS raw data format)</string>
+          </property>
+          <property name="text">
+           <string>sourcedata/</string>
+          </property>
+          <property name="checked">
+           <bool>true</bool>
+          </property>
+         </widget>
+        </item>
+        <item row="8" column="0">
+         <widget class="QLabel" name="label_suffix">
+          <property name="text">
+           <string>Suffix</string>
+          </property>
+         </widget>
+        </item>
         <item row="8" column="1">
+         <widget class="QLineEdit" name="lineEdit_suffix">
+          <property name="placeholderText">
+           <string>same as datatype</string>
+          </property>
+         </widget>
+        </item>
+        <item row="9" column="1">
          <spacer name="verticalSpacer">
           <property name="orientation">
            <enum>Qt::Vertical</enum>
@@ -271,7 +298,7 @@
         <item row="7" column="0">
          <widget class="QLabel" name="label_modality">
           <property name="text">
-           <string>Modality (%m)</string>
+           <string>Datatype (%m)</string>
           </property>
          </widget>
         </item>
@@ -357,12 +384,14 @@
   <tabstop>rootBrowseButton</tabstop>
   <tabstop>lineEdit_template</tabstop>
   <tabstop>check_bids</tabstop>
+  <tabstop>check_sourcedata</tabstop>
   <tabstop>input_blocktask</tabstop>
   <tabstop>spin_counter</tabstop>
   <tabstop>lineEdit_participant</tabstop>
   <tabstop>lineEdit_session</tabstop>
   <tabstop>lineEdit_acq</tabstop>
   <tabstop>input_modality</tabstop>
+  <tabstop>lineEdit_suffix</tabstop>
   <tabstop>scrollArea</tabstop>
  </tabstops>
  <resources/>

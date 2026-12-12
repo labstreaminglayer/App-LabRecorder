@@ -11,6 +11,7 @@
 
 // LSL
 #include <lsl_cpp.h>
+#include <lslrecorder/path_resolver.hpp>
 
 namespace Ui {
 class MainWindow;
@@ -91,6 +92,9 @@ private:
 	enum class SelectResult { Selected, NoMatches, InvalidQuery };
 
 	QString replaceFilename(QString fullfile) const;
+	lslrecorder::TemplateFields templateFields() const;
+	lslrecorder::BidsOptions bidsOptions() const;
+	bool checkBidsLabels();
 	// function for loading / saving the config file
 	QString find_config_file(const char *filename);
 	QString counterPlaceholder() const;
@@ -108,6 +112,8 @@ private:
 	std::unique_ptr<RemoteControlSocket> rcs;
 
 	int startTime;
+	QString recordingPath; // resolved once at start so %datetime etc. cannot drift
+	int runDigits = 2;
 	std::unique_ptr<QTimer> timer;
 
 	QList<StreamItem> knownStreams;

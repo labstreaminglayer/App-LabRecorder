@@ -109,7 +109,8 @@ for recording.
 * `participant` - will replace %p in template
 * `session` - will replace %s in template
 * `acquisition` - will replace %a in template
-* `modality` - will replace %m in template. suggested values: eeg, ieeg, meg, beh
+* `modality` - will replace %m in template (the BIDS datatype folder). suggested values: eeg, ieeg, meg, beh, motion, nirs
+* `suffix` - BIDS file name suffix, e.g. physio. Defaults to the modality.
 
 
 For example, in Python:
