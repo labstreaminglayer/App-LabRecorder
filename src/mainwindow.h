@@ -73,6 +73,7 @@ private slots:
 	void selectAllStreams();
 	void selectNoStreams();
 	void buildFilename();
+	void setFilenameDefaults();
 	void buildBidsTemplate();
 	void printReplacedFilename();
 	void enableRcs(bool bEnable);

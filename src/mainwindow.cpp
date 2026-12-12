@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QMessageBox>
 #include <QSettings>
 #include <QStandardPaths>
@@ -230,6 +231,7 @@ void MainWindow::load_config(QString filename) {
 			ui->input_modality->count(), pt.value("BidsModalities", bids_modalities_default).toStringList());
 		ui->input_modality->setCurrentIndex(0);
 
+		setFilenameDefaults();
 		buildFilename();
 
 		// Remote Control Socket options
@@ -527,7 +529,7 @@ MainWindow::StartResult MainWindow::startRecording() {
 
 		qInfo() << "Missing: " << selectedMissing;
 
-		currentRecording = std::make_unique<recording>(recFilename.toStdString(),
+		currentRecording = std::make_unique<recording>(recFileInfo.filesystemFilePath(),
 			requestedAndAvailableStreams, watchfor, syncOptionsByStreamName, true);
 		ui->stopButton->setEnabled(true);
 		ui->startButton->setEnabled(false);
@@ -608,15 +610,18 @@ MainWindow::SelectResult MainWindow::selectStreams(const QString &query) {
 	return SelectResult::Selected;
 }
 
-void MainWindow::buildBidsTemplate() {
-	// path/to/CurrentStudy/sub-%p/ses-%s/eeg/sub-%p_ses-%s_task-%b[_acq-%a]_run-%r_eeg.xdf
-
-	// Make sure the BIDS required fields are full.
+void MainWindow::setFilenameDefaults() {
 	if (ui->lineEdit_participant->text().isEmpty()) { ui->lineEdit_participant->setText("P001"); }
 	if (ui->lineEdit_session->text().isEmpty()) { ui->lineEdit_session->setText("S001"); }
 	if (ui->input_blocktask->currentText().isEmpty()) {
 		ui->input_blocktask->setCurrentText("Default");
 	}
+}
+
+void MainWindow::buildBidsTemplate() {
+	// path/to/CurrentStudy/sub-%p/ses-%s/eeg/sub-%p_ses-%s_task-%b[_acq-%a]_run-%r_eeg.xdf
+	setFilenameDefaults();
+
 	// BIDS modality selection
 	if (ui->input_modality->currentText().isEmpty()) {
 		ui->input_modality->insertItems(0, bids_modalities_default);
@@ -833,7 +838,7 @@ void MainWindow::rcsUpdateFilename(QString s) {
 		} else if (option.toLower() == "template") {
 			// legacy
 			ui->check_bids->setChecked(false);
-			ui->lineEdit_template->setText(value.toLower());
+			ui->lineEdit_template->setText(value);
 		} else if (option.toLower() == "task") {
 			ui->input_blocktask->clear();
 			ui->input_blocktask->addItem(value);

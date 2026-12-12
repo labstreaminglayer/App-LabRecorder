@@ -88,7 +88,7 @@ inline void timed_join_or_detach(
 	}
 }
 
-recording::recording(const std::string &filename, const std::vector<lsl::stream_info> &streams,
+recording::recording(const std::filesystem::path &filename, const std::vector<lsl::stream_info> &streams,
 	const std::vector<std::string> &watchfor, std::map<std::string, int> syncOptions,
 	bool collect_offsets)
 	: file_(filename), offsets_enabled_(collect_offsets), unsorted_(false), streamid_(0),
@@ -315,6 +315,7 @@ void recording::record_offsets(
 			} catch (lsl::timeout_error &) {
 				std::cerr << "Timeout in time correction query for stream " << streamid
 						  << std::endl;
+				continue;
 			}
 			file_.write_stream_offset(streamid, now, offset);
 			// also append to the offset lists
@@ -402,7 +403,7 @@ void recording::typed_transfer_loop(streamid_t streamid, double srate, const inl
 			for (double &ts : timestamps) {
 				// if the time stamp can be deduced from the previous one...
 				if (last_timestamp + sample_interval == ts) {
-					last_timestamp = ts + sample_interval;
+					last_timestamp = ts;
 					ts = 0;
 				} else
 					last_timestamp = ts;

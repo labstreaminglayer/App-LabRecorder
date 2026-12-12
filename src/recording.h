@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <filesystem>
 #include <iostream>
 #include <list>
 #include <lsl_cpp.h>
@@ -63,7 +64,7 @@ public:
 	 *there").
 	 * @param collect_offsets Whether to collect time offset measurements periodically.
 	 */
-	recording(const std::string &filename, const std::vector<lsl::stream_info> &streams,
+	recording(const std::filesystem::path &filename, const std::vector<lsl::stream_info> &streams,
 		const std::vector<std::string> &watchfor, std::map<std::string, int> syncOptions,
 		bool collect_offsets = true);
 
