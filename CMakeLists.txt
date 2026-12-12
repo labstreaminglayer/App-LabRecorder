@@ -185,8 +185,6 @@ if(LABRECORDER_BUILD_GUI)
         src/mainwindow.cpp
         src/mainwindow.h
         src/mainwindow.ui
-        src/recording.h
-        src/recording.cpp
         src/tcpinterface.h
         src/tcpinterface.cpp
     )
@@ -206,7 +204,6 @@ if(LABRECORDER_BUILD_GUI)
         src/mainwindow.cpp
         src/mainwindow.h
         src/mainwindow.ui
-        src/recording.cpp
         src/tcpinterface.cpp
         src/tcpinterface.h
     )
@@ -228,8 +225,6 @@ endif()
 # CLI application
 add_executable(${PROJECT_NAME}CLI
     src/clirecorder.cpp
-    src/recording.h
-    src/recording.cpp
 )
 target_link_libraries(${PROJECT_NAME}CLI PRIVATE
     LSLRecorder::xdf
@@ -251,6 +246,16 @@ if(PROJECT_IS_TOP_LEVEL)
     target_link_libraries(test_xdf_writer PRIVATE LSLRecorder::xdf)
     target_include_directories(test_xdf_writer PRIVATE tests/unit)
     add_test(NAME xdf_writer COMMAND test_xdf_writer)
+    # Real liblsl outlets in-process, so this takes ~15 s.
+    add_executable(test_recording_session tests/session/test_recording_session.cpp)
+    target_link_libraries(test_recording_session PRIVATE LSLRecorder::core)
+    target_include_directories(test_recording_session PRIVATE tests/unit)
+    add_test(NAME recording_session COMMAND test_recording_session)
+    set_tests_properties(recording_session PROPERTIES TIMEOUT 120)
+    if(WIN32)
+        set_tests_properties(recording_session PROPERTIES
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LSL::lsl>")
+    endif()
 endif()
 
 # =============================================================================

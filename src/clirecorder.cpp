@@ -1,5 +1,8 @@
-#include "recording.h"
+#include <lslrecorder/recording_session.hpp>
 #include <lslrecorder/xdf_writer.hpp>
+
+#include <cstdlib>
+#include <iostream>
 
 int main(int argc, char **argv) {
 	if (argc < 3 || (argc == 2 && std::string(argv[1]) == "-h")) {
@@ -30,8 +33,6 @@ int main(int argc, char **argv) {
 		}
 	}
 
-	std::vector<std::string> watchfor;
-	std::map<std::string, int> sync_options;
 	auto writer = std::make_unique<lslrecorder::XdfDataWriter>();
 	try {
 		writer->open(argv[1]);
@@ -40,7 +41,33 @@ int main(int argc, char **argv) {
 		return 3;
 	}
 	std::cout << "Starting the recording, press Enter to quit" << std::endl;
-	recording r(std::move(writer), recordstreams, watchfor, sync_options, true);
+	lslrecorder::RecordingSession session(std::move(writer), recordstreams);
 	std::cin.get();
+	session.request_stop();
+
+	// Streams catch up to the stop time first. If one makes no progress, end collection; if even
+	// that does not finish the file, give up without running destructors a stuck worker may block.
+	const auto stall = std::chrono::seconds(5);
+	bool finishing = false;
+	while (!session.wait_for(std::chrono::milliseconds(100))) {
+		const auto idle = session.status().idle;
+		if (!finishing && idle >= stall) {
+			std::cerr << "No progress for " << stall.count() << " s; finishing the file now.\n";
+			session.finish_now();
+			finishing = true;
+		} else if (finishing && idle >= 2 * stall) {
+			std::cerr << "The recording could not be finalized and may be incomplete: " << argv[1]
+					  << std::endl;
+			std::_Exit(3);
+		}
+	}
+	for (const auto &s : session.status().streams)
+		if (s.ended_early)
+			std::cerr << "Warning: " << s.name << " may be missing data from before the stop ("
+					  << s.end_reason << ").\n";
+	if (const auto error = session.error(); !error.empty()) {
+		std::cerr << "The recording is incomplete: " << error << std::endl;
+		return 4;
+	}
 	return 0;
 }

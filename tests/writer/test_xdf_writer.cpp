@@ -96,7 +96,7 @@ int main() {
 	CHECK(throws([&] { w.write_samples(9, ts1, v1.data()); }));
 	w.write_clock_offset(1, 100.0, 0.5);
 	w.checkpoint();
-	w.finalize_stream(1, {10.0, 11.375, 6, {{99.5, 0.5}}});
+	w.finalize_stream(1, {10.0, 11.375, 6, {{99.5, 0.5}}, "cutoff_observed", 12.5});
 	w.close();
 	CHECK(throws([&] { w.checkpoint(); }));
 
@@ -124,6 +124,8 @@ int main() {
 		CHECK(footer.find("<sample_count>6</sample_count>") != std::string::npos);
 		CHECK(footer.find("<offset><time>99.5</time><value>0.5</value></offset>") !=
 			std::string::npos);
+		CHECK(footer.find("<collection_end><reason>cutoff_observed</reason><stop_time>12.5</stop_time>"
+						  "</collection_end>") != std::string::npos);
 	}
 
 	XdfDataWriter missing;

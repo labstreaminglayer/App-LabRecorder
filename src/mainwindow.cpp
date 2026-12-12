@@ -15,11 +15,12 @@ using QRegExp = QRegularExpression;
 #endif
 
 #include <optional>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
 // recording class
-#include "recording.h"
+#include <lslrecorder/recording_session.hpp>
 #include "tcpinterface.h"
 #include <lslrecorder/config.hpp>
 #include <lslrecorder/xdf_writer.hpp>
@@ -117,16 +118,83 @@ MainWindow::MainWindow(QWidget *parent, const char *config_file)
 	load_config(cfgfilepath);
 }
 
-void MainWindow::statusUpdate() const {
-	if (currentRecording) {
-		auto elapsed = static_cast<int>(lsl::local_clock() - startTime);
-		auto size = QFileInfo(recordingPath).size();
-		QString timeString = QStringLiteral("Recording to %1 (%2; %3kb)")
-								 .arg(QDir::toNativeSeparators(recordingPath),
-									 QTime(0,0).addSecs(elapsed).toString("hh:mm:ss"),
-									 QString::number(size / 1000));
-		statusBar()->showMessage(timeString);
+void MainWindow::statusUpdate() {
+	if (!currentRecording) return;
+	using Phase = lslrecorder::StreamStatus::Phase;
+	const auto status = currentRecording->status();
+	if (finishing) {
+		if (status.finished) {
+			finishRecording();
+			return;
+		}
+		int catchingUp = 0, waiting = 0;
+		for (const auto &s : status.streams) {
+			if (s.phase == Phase::CatchingUp) ++catchingUp;
+			else if (s.phase != Phase::Closing && s.phase != Phase::Done) ++waiting;
+		}
+		const auto idle = std::chrono::duration_cast<std::chrono::seconds>(status.idle).count();
+		statusBar()->showMessage(idle >= 5
+				? QStringLiteral("Stopping: no progress for %1 s; the file is not finalized yet").arg(idle)
+			: catchingUp ? QStringLiteral("Stopping: %1 stream(s) catching up to the stop time").arg(catchingUp)
+			: waiting   ? QStringLiteral("Stopping: waiting for late data from %1 stream(s)").arg(waiting)
+						: QStringLiteral("Stopping: closing the file"));
+		return;
 	}
+	auto elapsed = static_cast<int>(lsl::local_clock() - startTime);
+	auto size = QFileInfo(recordingPath).size();
+	QString timeString = QStringLiteral("Recording to %1 (%2; %3kb)")
+							 .arg(QDir::toNativeSeparators(recordingPath),
+								 QTime(0,0).addSecs(elapsed).toString("hh:mm:ss"),
+								 QString::number(size / 1000));
+	QStringList warnings;
+	for (const auto &s : status.streams)
+		if (s.connect_timed_out) warnings << QString::fromStdString(s.name) + " (cannot connect)";
+	for (const auto &query : status.unmatched_queries) {
+		const auto label = watchLabels.find(query);
+		warnings << (label != watchLabels.end() ? label->second : QString::fromStdString(query)) + " (offline)";
+	}
+	if (!warnings.isEmpty()) timeString += " | WARNING: " + warnings.join(", ");
+	statusBar()->showMessage(timeString);
+}
+
+void MainWindow::finishRecording() {
+	const QString error = QString::fromStdString(currentRecording->error());
+	QStringList early;
+	for (const auto &s : currentRecording->status().streams)
+		if (s.ended_early) early << QString::fromStdString(s.name);
+	currentRecording.reset();
+	finishing = false;
+	timer->setInterval(1000);
+	ui->startButton->setEnabled(true);
+	ui->stopButton->setEnabled(false);
+	ui->stopButton->setText("Stop");
+	if (!error.isEmpty()) {
+		statusBar()->showMessage("Stopped; the recording is incomplete");
+		QMessageBox::critical(this, "Recording incomplete", error + "\n" + recordingPath);
+	} else if (!early.isEmpty())
+		statusBar()->showMessage("Stopped; may be missing data from before the stop: " + early.join(", "));
+	else
+		statusBar()->showMessage("Stopped");
+}
+
+void MainWindow::confirmFinishNow() {
+	QMessageBox box(QMessageBox::Warning, "The recording is still finishing",
+		finishNowRequested
+			? "The file could not be finalized yet. Force quitting may leave it incomplete."
+			: "Some streams are still delivering data recorded before Stop. Finish now writes "
+			  "what has arrived and closes the file; data still on its way is not recorded.",
+		QMessageBox::NoButton, this);
+	auto *wait = box.addButton("Keep waiting", QMessageBox::RejectRole);
+	auto *act = box.addButton(finishNowRequested ? "Force quit" : "Finish now",
+		finishNowRequested ? QMessageBox::DestructiveRole : QMessageBox::AcceptRole);
+	box.setDefaultButton(wait);
+	box.setEscapeButton(wait);
+	box.exec();
+	// statusUpdate() keeps running during exec() and may have finished the recording meanwhile.
+	if (box.clickedButton() != act || !currentRecording || !finishing) return;
+	if (finishNowRequested) std::_Exit(3);
+	finishNowRequested = true;
+	currentRecording->finish_now();
 }
 
 void MainWindow::closeEvent(QCloseEvent *ev) {
@@ -521,13 +589,19 @@ MainWindow::StartResult MainWindow::startRecording() {
 		try {
 			auto writer = std::make_unique<lslrecorder::XdfDataWriter>();
 			writer->open(recPath);
-			currentRecording = std::make_unique<recording>(std::move(writer),
-				requestedAndAvailableStreams, watchfor, syncOptionsByStreamName, true);
+			lslrecorder::SessionOptions options;
+			options.watchfor = watchfor;
+			options.sync_options = syncOptionsByStreamName;
+			currentRecording = std::make_unique<lslrecorder::RecordingSession>(
+				std::move(writer), requestedAndAvailableStreams, std::move(options));
 		} catch (const std::exception &e) {
 			QMessageBox::critical(this, "Cannot start the recording", QString::fromUtf8(e.what()));
 			return StartResult::Failed;
 		}
 		recordingPath = recFilename;
+		watchLabels.clear();
+		for (size_t i = 0; i < watchfor.size() && i < size_t(selectedMissing.size()); ++i)
+			watchLabels[watchfor[i]] = selectedMissing[int(i)];
 		ui->stopButton->setEnabled(true);
 		ui->startButton->setEnabled(false);
 		startTime = (int)lsl::local_clock();
@@ -541,18 +615,24 @@ MainWindow::StartResult MainWindow::startRecording() {
 }
 
 void MainWindow::stopRecording() {
-
-	if (currentRecording) {
-		try {
-			currentRecording = nullptr;
-		} catch (std::exception &e) { qWarning() << "exception on stop: " << e.what(); }
-		ui->startButton->setEnabled(true);
-		ui->stopButton->setEnabled(false);
-		statusBar()->showMessage("Stopped");
-	} else if (!hideWarnings) {
-		QMessageBox::information(
-			this, "Not recording", "There is not ongoing recording", QMessageBox::Ok);
+	if (!currentRecording) {
+		if (!hideWarnings)
+			QMessageBox::information(
+				this, "Not recording", "There is not ongoing recording", QMessageBox::Ok);
+		return;
 	}
+	if (finishing) {
+		if (!hideWarnings) confirmFinishNow();
+		return;
+	}
+	// Returns at once; statusUpdate() reports progress and completes the stop.
+	currentRecording->request_stop();
+	finishing = true;
+	finishNowRequested = false;
+	ui->startButton->setEnabled(false);
+	ui->stopButton->setText("Finish now...");
+	timer->setInterval(100);
+	statusUpdate();
 }
 
 void MainWindow::selectAllStreams() {
