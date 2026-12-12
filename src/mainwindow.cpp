@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QMessageBox>
 #include <QSettings>
 #include <QStandardPaths>
@@ -466,7 +467,7 @@ void MainWindow::startRecording() {
 		}
 		qInfo() << "Missing: " << missingStreams;
 
-		currentRecording = std::make_unique<recording>(recFilename.toStdString(),
+		currentRecording = std::make_unique<recording>(recFileInfo.filesystemFilePath(),
 			requestedAndAvailableStreams, watchfor, syncOptionsByStreamName, true);
 		ui->stopButton->setEnabled(true);
 		ui->startButton->setEnabled(false);

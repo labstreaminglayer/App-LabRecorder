@@ -5,6 +5,11 @@
 #include <chrono>
 #include <ctime>
 
+#ifdef XDFZ_SUPPORT
+#include <boost/algorithm/string/predicate.hpp>
+#include <boost/iostreams/filter/zlib.hpp>
+#endif
+
 void write_timestamp(std::ostream &out, double ts) {
 	// [TimeStampBytes] (0 for no time stamp)
 	if (ts == 0)
@@ -17,16 +22,18 @@ void write_timestamp(std::ostream &out, double ts) {
 	}
 }
 
-XDFWriter::XDFWriter(const std::string &filename)
-#ifndef XDFZ_SUPPORT
+XDFWriter::XDFWriter(const std::filesystem::path &filename)
+#ifdef XDFZ_SUPPORT
+	: output_(filename, std::ios::binary | std::ios::trunc)
+#else
 	: file_(filename, std::ios::binary | std::ios::trunc)
 #endif
 {
 	// open file stream
 #ifdef XDFZ_SUPPORT
-	if (boost::iends_with(filename, ".xdfz")) file_.push(boost::iostreams::zlib_compressor());
-	file_.push(
-		boost::iostreams::file_descriptor_sink(filename, std::ios::binary | std::ios::trunc));
+	if (boost::iends_with(filename.native(), std::filesystem::path(".xdfz").native()))
+		file_.push(boost::iostreams::zlib_compressor());
+	file_.push(output_);
 #endif
 	// [MagicCode]
 	file_ << "XDF:";
