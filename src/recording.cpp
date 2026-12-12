@@ -402,7 +402,7 @@ void recording::typed_transfer_loop(streamid_t streamid, double srate, const inl
 			for (double &ts : timestamps) {
 				// if the time stamp can be deduced from the previous one...
 				if (last_timestamp + sample_interval == ts) {
-					last_timestamp = ts + sample_interval;
+					last_timestamp = ts;
 					ts = 0;
 				} else
 					last_timestamp = ts;
