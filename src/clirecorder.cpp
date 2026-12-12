@@ -3,12 +3,12 @@
 
 int main(int argc, char **argv) {
 	if (argc < 3 || (argc == 2 && std::string(argv[1]) == "-h")) {
-		std::cout << "Usage: " << argv[0] << " outputfile.xdf 'searchstr' ['searchstr2' ...]\n\n"
+		std::cout << "Usage: " << argv[0] << " outputfile.xdf \"searchstr\" [\"searchstr2\" ...]\n\n"
 				  << "searchstr can be anything accepted by lsl_resolve_bypred\n";
-		std::cout << "Keep in mind that your shell might remove quotes\n";
-		std::cout << "Examples:\n\t" << argv[0] << " foo.xdf 'type=\"EEG\"' ";
-		std::cout << " 'host=\"LabPC1\" or host=\"LabPC2\"'\n\t";
-		std::cout << argv[0] << " foo.xdf'name=\"Tobii and type=\"Eyetracker\"'\n";
+		std::cout << "Wrap each search expression in double quotes and its string values in single quotes.\n";
+		std::cout << "Examples:\n\t" << argv[0]
+				  << " foo.xdf \"type='EEG' and (hostname='LabPC1' or hostname='LabPC2')\"\n\t"
+				  << argv[0] << " foo.xdf \"name='Tobii' and type='Eyetracker'\"\n";
 		return 1;
 	}
 
