@@ -22,7 +22,6 @@ using QRegExp = QRegularExpression;
 
 // recording class
 #include <lslrecorder/recording_session.hpp>
-#include "tcpinterface.h"
 #include <lslrecorder/config.hpp>
 #include <lslrecorder/xdf_writer.hpp>
 
@@ -684,27 +683,25 @@ void MainWindow::printReplacedFilename() {
 		ui->rootEdit->text() + '\n' + replaceFilename(ui->lineEdit_template->text()));
 }
 
-MainWindow::~MainWindow() noexcept = default;
+MainWindow::~MainWindow() noexcept { rcs.reset(); } // no more remote commands from here on
 
 void MainWindow::rcsCheckBoxChanged(bool checked) { enableRcs(checked); }
 
 void MainWindow::enableRcs(bool bEnable) {
-	if (rcs) {
-		if (!bEnable) {
-			disconnect(rcs.get());
-            rcs = nullptr;
-        }
-	} else if (bEnable) {
-		uint16_t port = ui->rcsport->value();
-		rcs = std::make_unique<RemoteControlSocket>(port);
-		// TODO: Add some method to RemoteControlSocket to report if its server is listening (i.e. was successful).
-		connect(rcs.get(), &RemoteControlSocket::refresh_streams, this, &MainWindow::refreshStreams);
-		connect(rcs.get(), &RemoteControlSocket::start, this, &MainWindow::rcsStartRecording);
-		connect(rcs.get(), &RemoteControlSocket::stop, this, &MainWindow::rcsStopRecording);
-		connect(rcs.get(), &RemoteControlSocket::filename, this, &MainWindow::rcsUpdateFilename);
-		connect(rcs.get(), &RemoteControlSocket::select_all, this, &MainWindow::selectAllStreams);
-		connect(rcs.get(), &RemoteControlSocket::select_none, this, &MainWindow::selectNoStreams);
-		connect(rcs.get(), &RemoteControlSocket::select_stream, this, &MainWindow::rcsSelectStreams);
+	if (!bEnable)
+		rcs.reset();
+	else if (!rcs) {
+		try {
+			// Commands arrive on the server's thread; run them on this one.
+			rcs = std::make_unique<lslrecorder::RemoteControlServer>(ui->rcsport->value(),
+				[this](const lslrecorder::RemoteCommand &command, auto reply) {
+					QMetaObject::invokeMethod(
+						this, [this, command, reply] { reply(handleRemote(command)); }, Qt::QueuedConnection);
+				});
+		} catch (const std::exception &e) {
+			qWarning() << "Remote control is off:" << e.what();
+			bEnable = false;
+		}
 	}
 	bool oldState = ui->rcsCheckBox->blockSignals(true);
 	ui->rcsCheckBox->setChecked(bEnable);
@@ -718,48 +715,42 @@ void MainWindow::rcsportValueChangedInt(int value) {
     }
 }
 
-void MainWindow::rcsStartRecording(QTcpSocket *sock) {
-	// Remote start should record the current stream selection. Do not call
-	// selectAllStreams() here; doing so would override TCP `select <query>` commands.
+std::string MainWindow::handleRemote(const lslrecorder::RemoteCommand &command) {
+	using K = lslrecorder::RemoteCommand::Kind;
+	qInfo() << qs(command.line);
 	// hideWarnings suppresses non-critical confirmation dialogs for remote control.
-	if (currentRecording) {
-		if (sock) sock->write("WARNING already recording");
-		return;
-	}
-	if (!hasSelectedStreams()) {
-		qWarning() << "Remote start rejected: no streams selected";
-		if (sock) sock->write("ERROR no streams selected");
-		return;
-	}
 	const bool oldHideWarnings = hideWarnings;
 	hideWarnings = true;
-	const StartResult result = startRecording();
+	std::string answer = "OK";
+	switch (command.kind) {
+	case K::Start:
+		// Record the current selection. Do not select all streams here; doing so would override
+		// `select <query>` commands.
+		if (currentRecording)
+			answer = "WARNING already recording";
+		else if (!hasSelectedStreams()) {
+			qWarning() << "Remote start rejected: no streams selected";
+			answer = "ERROR no streams selected";
+		} else if (const auto result = startRecording(); result == StartResult::AlreadyRecording)
+			answer = "WARNING already recording";
+		else if (result == StartResult::Failed)
+			answer = "ERROR failed to start recording";
+		break;
+	case K::Stop: stopRecording(); break;
+	case K::Update: refreshStreams(); break;
+	case K::Filename: rcsUpdateFilename(qs(command.line)); break;
+	case K::SelectAll: selectAllStreams(); break;
+	case K::SelectNone: selectNoStreams(); break;
+	case K::Select:
+		if (const auto result = selectStreams(qs(command.query)); result == SelectResult::NoMatches)
+			answer = "WARNING no streams matched";
+		else if (result == SelectResult::InvalidQuery)
+			answer = "ERROR invalid select query";
+		break;
+	case K::Unknown: answer = "ERROR unknown command"; break;
+	}
 	hideWarnings = oldHideWarnings;
-	if (!sock) return;
-	if (result == StartResult::Started)
-		sock->write("OK");
-	else if (result == StartResult::AlreadyRecording)
-		sock->write("WARNING already recording");
-	else
-		sock->write("ERROR failed to start recording");
-}
-
-void MainWindow::rcsSelectStreams(const QString &query, QTcpSocket *sock) {
-	const SelectResult result = selectStreams(query);
-	if (!sock) return;
-	if (result == SelectResult::Selected)
-		sock->write("OK");
-	else if (result == SelectResult::NoMatches)
-		sock->write("WARNING no streams matched");
-	else
-		sock->write("ERROR invalid select query");
-}
-
-void MainWindow::rcsStopRecording() {
-	const bool oldHideWarnings = hideWarnings;
-	hideWarnings = true;
-	stopRecording();
-	hideWarnings = oldHideWarnings;
+	return answer;
 }
 
 void MainWindow::rcsUpdateFilename(QString s) {
@@ -771,17 +762,11 @@ void MainWindow::rcsUpdateFilename(QString s) {
 	//	task; run; participant; session; acquisition: base options
 	//	(BIDS) modality: from either the defaults eeg, ieeg, meg, beh or adding a new
 	//		potentially unsupported value.
-	QRegularExpression re("{(?P<option>\\w+?):(?P<value>[^}]*)}");
-
 	// Changing the task or modality calls buildFilename(), which resets the run counter.
 	// Apply the run last so that it takes effect regardless of the option order.
 	std::optional<int> run;
-	QRegularExpressionMatchIterator i = re.globalMatch(s);
-	while (i.hasNext()) {
-		QRegularExpressionMatch match = i.next();
-		QString option = match.captured("option");
-		QString value = match.captured("value");
-		// TODO: replace with QStringList and switch
+	for (const auto &[name, text] : lslrecorder::RemoteCommand::parse(str(s)).options) {
+		const QString option = qs(name), value = qs(text);
 		if (option.toLower() == "root") {
 			ui->rootEdit->setText(QDir::toNativeSeparators(value));
 		} else if (option.toLower() == "template") {

@@ -98,6 +98,32 @@ int main() {
 	cfg.save(cfg_path);
 	CHECK(throws({"-c", cfg_path.string(), "--task", "rest"}));
 
+	// Remote control: nothing to record yet, names are made at each start.
+	plan = plan_cli({"--rcs"});
+	CHECK(plan.rcs && plan.output.empty() && plan.naming && plan.naming->bids);
+	CHECK_EQ(plan.rcs_port, 22345);
+	CHECK_EQ(plan_cli({"--rcs-port", "1234"}).rcs_port, 1234);
+	CHECK(plan_cli({"--rcs-port=1234"}).rcs);
+	CHECK(throws({"--rcs-port", "0"}));
+	auto naming = *plan.naming;
+	std::vector<std::string> warnings;
+	bool threw = false;
+	try {
+		next_output(naming, warnings);
+	} catch (const CliUsageError &) { threw = true; }
+	CHECK(threw); // no participant and task yet
+	apply_filename_options(naming, {{"root", root}, {"participant", "P01"}, {"task", "rest"},
+		{"modality", "BEH"}, {"suffix", "physio"}});
+	CHECK_EQ(next_output(naming, warnings).generic_string(),
+		root + "/sourcedata/sub-P01/beh/sub-P01_task-rest_run-01_physio.xdf");
+	// The README's example; {run:} applies to this command only.
+	apply_filename_options(naming, {{"root", root}, {"template", "exp%n/%p_block_%b.xdf"},
+		{"run", "2"}, {"participant", "P003"}, {"task", "MemoryGuided"}});
+	CHECK_EQ(next_output(naming, warnings).generic_string(), root + "/exp002/P003_block_MemoryGuided.xdf");
+	apply_filename_options(naming, {{"task", "Rest"}});
+	CHECK_EQ(next_output(naming, warnings).generic_string(), root + "/exp001/P003_block_Rest.xdf");
+	CHECK(warnings.empty());
+
 	fs::remove_all(tmp);
 	return check_failures ? 1 : 0;
 }
