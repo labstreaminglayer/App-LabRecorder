@@ -8,7 +8,7 @@ The file format used by the LabRecorder is XDF. This is an open general-purpose 
 
 # Getting LabRecorder
 
-The [releases page](https://github.com/labstreaminglayer/App-LabRecorder/releases) contains archives of past LabRecorder builds. Try downloading and installing an archive that matches your platform. Note for Ubuntu users: The deb will install LabRecorder to `/usr/LabRecorder` though we might change this to `/usr/local/bin/LabRecorder` in the future.
+The [releases page](https://github.com/labstreaminglayer/App-LabRecorder/releases) contains archives of past LabRecorder builds. Try downloading and installing an archive that matches your platform.
 
 If there are no archives matching your target platform, or the ones available don't run, then continue reading below. If the instructions don't help then please post an issue to the [repo's issues page](https://github.com/labstreaminglayer/App-LabRecorder/issues).
 
@@ -35,15 +35,7 @@ Run it with `open /usr/local/opt/labrecorder/LabRecorder/LabRecorder.app`
 
 ### Linux Ubuntu
 
-The Ubuntu releases do not typically ship with their dependencies, so you must download and install those:
-* Download, extract, and install the latest [liblsl-{version}-{target}_amd64.deb from its release page](https://github.com/sccn/liblsl/releases)
-    * We hope to make this available via a package manager soon.
-      * Quick ref Ubuntu 24.04: `curl -L https://github.com/sccn/liblsl/releases/download/v1.17.4/liblsl-1.17.4-noble_amd64.deb -o liblsl.deb`
-      * Quick ref Ubuntu 22.04: `curl -L https://github.com/sccn/liblsl/releases/download/v1.17.4/liblsl-1.17.4-jammy_amd64.deb -o liblsl.deb`
-    * You can install liblsl directly by double-clicking on the deb, or with `sudo dpkg -i {filename}.deb` or `sudo apt install {filename}.deb`
-* See the bottom of the [lsl build env docs](https://labstreaminglayer.readthedocs.io/dev/build_env.html).
-    * For most cases, this will amount to installing Qt and its dependencies:
-      * Ubuntu >= 22.04: `sudo apt-get install qt6-base-dev freeglut3-dev`
+Download the `.deb` for your Ubuntu version (`jammy` = 22.04, `noble` = 24.04) and install it with `sudo apt install ./LabRecorder-{version}-{codename}_amd64.deb`. apt installs the Qt libraries it needs; liblsl is included (installed privately, so it doesn't conflict with a liblsl package). Run `LabRecorder` or `LabRecorderCLI`.
 
 # Usage
 

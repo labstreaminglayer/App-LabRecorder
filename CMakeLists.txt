@@ -172,6 +172,11 @@ find_package(Threads REQUIRED)
 # RPATH Configuration (must be set before targets are created)
 # =============================================================================
 LSL_configure_rpath()
+if(UNIX AND NOT APPLE)
+    # The packages install liblsl privately, so it can't clash with a liblsl package (#143).
+    include(GNUInstallDirs)
+    list(APPEND CMAKE_INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}/${PROJECT_NAME}")
+endif()
 
 # =============================================================================
 # Targets
@@ -309,16 +314,9 @@ elseif(APPLE)
 else()
     # Linux: use standard FHS layout
     set(INSTALL_BINDIR "${CMAKE_INSTALL_BINDIR}")
-    set(INSTALL_LIBDIR "${CMAKE_INSTALL_LIBDIR}")
+    set(INSTALL_LIBDIR "${CMAKE_INSTALL_LIBDIR}/${PROJECT_NAME}")
     set(INSTALL_DATADIR "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
 endif()
-
-# Install xdfwriter library
-install(TARGETS xdfwriter
-    RUNTIME DESTINATION "${INSTALL_BINDIR}"
-    LIBRARY DESTINATION "${INSTALL_LIBDIR}"
-    ARCHIVE DESTINATION "${INSTALL_LIBDIR}"
-)
 
 # =============================================================================
 # find_package(LSLRecorder) for other C++ projects
@@ -471,10 +469,14 @@ else()
     set(CPACK_DEBIAN_PACKAGE_SECTION "science")
     set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
     set(CPACK_DEBIAN_FILE_NAME "${CPACK_PACKAGE_FILE_NAME}.deb")
-    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS OFF)
+    # Dependencies come from the libraries the binaries link, so the package must be built
+    # against the distribution's own Qt (#143).
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
     if(LABRECORDER_BUILD_GUI)
-        set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6widgets6")
+        # Loaded at run time, so dpkg-shlibdeps can't see them; Ubuntu 22.04 doesn't pull them in.
+        set(CPACK_DEBIAN_PACKAGE_DEPENDS "qt6-qpa-plugins")
     endif()
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS_PRIVATE_DIRS "${CMAKE_INSTALL_PREFIX}/${INSTALL_LIBDIR}")
 endif()
 
 include(CPack)
