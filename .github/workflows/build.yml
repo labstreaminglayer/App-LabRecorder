@@ -273,7 +273,7 @@ jobs:
               # A virtual X display, and what a desktop has anyway: OpenGL, EGL, fontconfig
               if command -v pacman >/dev/null; then pacman -Sy --noconfirm --needed xorg-server-xvfb libglvnd fontconfig >/dev/null
               elif command -v dnf >/dev/null; then dnf install -y -q xorg-x11-server-Xvfb libglvnd-opengl libglvnd-egl fontconfig >/dev/null
-              else apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libgl1 libegl1 libfontconfig1 >/dev/null; fi
+              else apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libgl1 libegl1 libopengl0 libfontconfig1 >/dev/null; fi
               tar xzf LabRecorderCLI-*.tar.gz -C /tmp
               /tmp/LabRecorderCLI-*/bin/LabRecorderCLI --help | head -2
               Xvfb :99 & export DISPLAY=:99; sleep 2
