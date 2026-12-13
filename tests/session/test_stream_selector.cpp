@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <random>
+#include <regex>
 
 using namespace lslrecorder;
 using Result = StreamSelector::SelectResult;
@@ -112,6 +113,35 @@ static void watch_queries() {
 	CHECK_EQ(queries[1], std::string("name='Markers'"));
 }
 
+// The same program on two PCs, with a fixed source_id: two streams (#99).
+static lsl::stream_info on_host(const lsl::stream_info &src, const std::string &host) {
+	std::string xml = src.as_xml(); // an unpublished info has an empty hostname and uid
+	const auto set = [&](const std::string &tag, const std::string &value) {
+		const std::regex element("<" + tag + R"(\s*/>|<)" + tag + ">[^<]*</" + tag + ">");
+		xml = std::regex_replace(xml, element, "<" + tag + ">" + value + "</" + tag + ">");
+	};
+	set("hostname", host);
+	set("uid", "uid-" + host); // from_xml requires one
+	return lsl::stream_info::from_xml(xml);
+}
+
+static void same_source_id_on_two_hosts() {
+	const auto a = on_host(info("RDA", "fixed"), "pc-a"), b = on_host(info("RDA", "fixed"), "pc-b");
+	CHECK_EQ(a.hostname(), std::string("pc-a"));
+	StreamSelector sel;
+	sel.update({a, b});
+	CHECK_EQ(sel.available.size(), 2u);
+	sel.select({b});
+	CHECK(only(sel.update({a, b}), "fixed") && sel.update({a, b}).front().hostname() == "pc-b");
+	sel.set_all(true);
+	CHECK_EQ(sel.update({a, b}).size(), 2u);
+	// pc-b goes offline: its stream on pc-a does not stand in for it.
+	CHECK_EQ(sel.update({a}).size(), 1u);
+	const auto queries = sel.watch_queries();
+	CHECK(queries.size() == 1 && b.matches_query(queries.front().c_str()) &&
+		  !a.matches_query(queries.front().c_str()));
+}
+
 static void live_queries() {
 	const std::string id = "selector-" + std::to_string(std::random_device{}());
 	lsl::stream_outlet outlet(info("SelectorLive", id));
@@ -133,6 +163,7 @@ int main() {
 	missing_selection();
 	reconnect_identity();
 	watch_queries();
+	same_source_id_on_two_hosts();
 	live_queries();
 	if (check_failures) std::cerr << check_failures << " check(s) failed\n";
 	return check_failures ? 1 : 0;

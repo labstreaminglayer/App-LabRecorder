@@ -10,10 +10,10 @@ StreamIdentity StreamIdentity::of(const lsl::stream_info &info) {
 }
 
 bool StreamIdentity::matches(const lsl::stream_info &info) const {
-	if (!source_id.empty() || !info.source_id().empty())
-		return source_id == info.source_id() && name == info.name() && type == info.type();
-	return name == info.name() && type == info.type() && hostname == info.hostname() &&
-		   session_id == info.session_id();
+	// The hostname tells apart copies of a program that use a fixed source_id on several PCs (#99).
+	if (name != info.name() || type != info.type() || hostname != info.hostname()) return false;
+	if (!source_id.empty() || !info.source_id().empty()) return source_id == info.source_id();
+	return session_id == info.session_id();
 }
 
 std::string StreamIdentity::label() const { return name + " (" + hostname + ")"; }
@@ -134,10 +134,9 @@ std::vector<std::string> StreamSelector::watch_queries() const {
 		if (m.last_known) {
 			const auto &id = *m.last_known;
 			query = "name=" + query_literal(id.name) + " and type=" + query_literal(id.type) +
-					" and source_id=" + query_literal(id.source_id);
-			if (id.source_id.empty())
-				query += " and hostname=" + query_literal(id.hostname) +
-						 " and session_id=" + query_literal(id.session_id);
+					" and source_id=" + query_literal(id.source_id) +
+					" and hostname=" + query_literal(id.hostname);
+			if (id.source_id.empty()) query += " and session_id=" + query_literal(id.session_id);
 		} else {
 			// Configured RequiredStreams entries are "name (hostname)", or just a name.
 			std::smatch match;
