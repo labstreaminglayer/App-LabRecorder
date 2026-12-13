@@ -469,6 +469,10 @@ else()
     # Dependencies come from the libraries the binaries link, so the package must be built
     # against the distribution's own Qt (#143).
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    if(LABRECORDER_BUILD_GUI)
+        # Loaded at run time, so dpkg-shlibdeps can't see them; Ubuntu 22.04 doesn't pull them in.
+        set(CPACK_DEBIAN_PACKAGE_DEPENDS "qt6-qpa-plugins")
+    endif()
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS_PRIVATE_DIRS "${CMAKE_INSTALL_PREFIX}/${INSTALL_LIBDIR}")
 endif()
 
