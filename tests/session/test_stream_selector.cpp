@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <random>
+#include <regex>
 
 using namespace lslrecorder;
 using Result = StreamSelector::SelectResult;
@@ -114,10 +115,10 @@ static void watch_queries() {
 
 // The same program on two PCs, with a fixed source_id: two streams (#99).
 static lsl::stream_info on_host(const lsl::stream_info &src, const std::string &host) {
-	std::string xml = src.as_xml(); // an unpublished info has empty <hostname /> and <uid />
+	std::string xml = src.as_xml(); // an unpublished info has an empty hostname and uid
 	const auto set = [&](const std::string &tag, const std::string &value) {
-		const auto at = xml.find("<" + tag + " />");
-		if (at != std::string::npos) xml.replace(at, tag.size() + 4, "<" + tag + ">" + value + "</" + tag + ">");
+		const std::regex element("<" + tag + R"(\s*/>|<)" + tag + ">[^<]*</" + tag + ">");
+		xml = std::regex_replace(xml, element, "<" + tag + ">" + value + "</" + tag + ">");
 	};
 	set("hostname", host);
 	set("uid", "uid-" + host); // from_xml requires one
