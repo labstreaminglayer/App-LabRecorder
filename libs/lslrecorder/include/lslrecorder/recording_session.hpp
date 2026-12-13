@@ -52,6 +52,12 @@ struct SessionOptions {
 	SessionTiming timing;
 };
 
+/// Parses OnlineSync config entries, "name (hostname) post_clocksync post_dejitter ...", into
+/// SessionOptions::sync_options. Entries with fewer than two words are skipped and listed in
+/// `invalid`.
+std::map<std::string, int> parse_sync_options(
+	const std::vector<std::string> &entries, std::vector<std::string> *invalid = nullptr);
+
 struct StreamStatus {
 	enum class Phase {
 		Connecting, ///< subscribing and fetching the stream header

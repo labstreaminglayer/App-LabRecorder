@@ -225,6 +225,7 @@ endif()
 # CLI application
 add_executable(${PROJECT_NAME}CLI
     src/clirecorder.cpp
+    src/cli_options.cpp
 )
 target_link_libraries(${PROJECT_NAME}CLI PRIVATE
     LSLRecorder::xdf
@@ -242,6 +243,10 @@ if(PROJECT_IS_TOP_LEVEL)
         target_link_libraries(test_${_test} PRIVATE LSLRecorder::core)
         add_test(NAME ${_test} COMMAND test_${_test})
     endforeach()
+    add_executable(test_cli_options tests/unit/test_cli_options.cpp src/cli_options.cpp)
+    target_link_libraries(test_cli_options PRIVATE LSLRecorder::core)
+    target_include_directories(test_cli_options PRIVATE src)
+    add_test(NAME cli_options COMMAND test_cli_options)
     add_executable(test_xdf_writer tests/writer/test_xdf_writer.cpp)
     target_link_libraries(test_xdf_writer PRIVATE LSLRecorder::xdf)
     target_include_directories(test_xdf_writer PRIVATE tests/unit)
