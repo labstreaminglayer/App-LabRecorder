@@ -60,16 +60,17 @@ jobs:
         uses: lukka/get-cmake@latest
 
       # -----------------------------------------------------------------------
-      # Install Qt6 (6.8 LTS across all platforms)
+      # Install Qt6: the distribution's own Qt on Linux, so the .deb can depend
+      # on it (#143); 6.8 LTS elsewhere
       # -----------------------------------------------------------------------
       - name: Install Linux dependencies
         if: runner.os == 'Linux' && matrix.config.gui != 'OFF'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0
+          sudo apt-get install -y qt6-base-dev libgl1-mesa-dev libxkbcommon-dev dpkg-dev
 
       - name: Install Qt
-        if: matrix.config.gui != 'OFF'
+        if: runner.os != 'Linux' && matrix.config.gui != 'OFF'
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.*'
@@ -162,6 +163,29 @@ jobs:
         if: matrix.config.gui != 'OFF'
         run: cpack -C ${{ env.BUILD_TYPE }}
         working-directory: build
+
+      # -----------------------------------------------------------------------
+      # The .deb installs next to the liblsl package and runs on a clean system
+      # -----------------------------------------------------------------------
+      - name: Test .deb on a clean system
+        if: runner.os == 'Linux' && matrix.config.gui != 'OFF'
+        shell: bash
+        run: |
+          image=ubuntu:$(lsb_release -rs)
+          dpkg-deb -I build/*.deb | grep -E "Depends|Version"
+          dpkg-deb -c build/*.deb
+          docker run --rm -v "$PWD/build:/pkg" "$image" bash -c '
+            set -e
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
+            . /etc/os-release
+            curl -fsSL -o /tmp/liblsl.deb "https://github.com/sccn/liblsl/releases/download/v1.17.4/liblsl-1.17.4-${VERSION_CODENAME}_amd64.deb"
+            apt-get install -y -qq /tmp/liblsl.deb /pkg/*.deb >/dev/null
+            LabRecorderCLI --help | head -3
+            if ldd /usr/bin/LabRecorder | grep "not found"; then exit 1; fi
+            status=0; QT_QPA_PLATFORM=offscreen timeout 5 LabRecorder || status=$?
+            echo "LabRecorder still running after 5 s: $([ $status = 124 ] && echo yes || echo "no, exit $status")"
+            test $status = 124'
 
       # -----------------------------------------------------------------------
       # Upload Artifacts
