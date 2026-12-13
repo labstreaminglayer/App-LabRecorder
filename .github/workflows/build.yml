@@ -40,6 +40,7 @@ jobs:
         config:
           - { name: "Ubuntu 22.04", os: ubuntu-22.04 }
           - { name: "Ubuntu 24.04", os: ubuntu-24.04 }
+          - { name: "Ubuntu 26.04", os: ubuntu-26.04 }
           - { name: "macOS", os: macos-15, cmake_extra: '-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"' }
           - { name: "Windows", os: windows-latest }
           - { name: "Ubuntu 24.04 (CLI only)", os: ubuntu-24.04, gui: "OFF" }
@@ -179,8 +180,11 @@ jobs:
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
             . /etc/os-release
-            curl -fsSL -o /tmp/liblsl.deb "https://github.com/sccn/liblsl/releases/download/v1.17.4/liblsl-1.17.4-${VERSION_CODENAME}_amd64.deb"
-            apt-get install -y -qq /tmp/liblsl.deb /pkg/*.deb >/dev/null
+            # Next to the liblsl package, where one exists for this release (#143)
+            liblsl=""
+            if curl -fsSL -o /tmp/liblsl.deb "https://github.com/sccn/liblsl/releases/download/v1.17.4/liblsl-1.17.4-${VERSION_CODENAME}_amd64.deb"; then liblsl=/tmp/liblsl.deb
+            else echo "No liblsl package for $VERSION_CODENAME"; fi
+            apt-get install -y -qq $liblsl /pkg/*.deb >/dev/null
             LabRecorderCLI --help | head -3
             if ldd /usr/bin/LabRecorder | grep "not found"; then exit 1; fi
             status=0; QT_QPA_PLATFORM=offscreen timeout 5 LabRecorder || status=$?

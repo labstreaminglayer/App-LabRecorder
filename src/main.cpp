@@ -12,6 +12,8 @@ int main(int argc, char *argv[]) {
 
 	QApplication a(argc, argv);
 	QApplication::setWindowIcon(QIcon(":/LabRecorder.png"));
+	// Wayland docks find the app's icon through its .desktop file.
+	QGuiApplication::setDesktopFileName("LabRecorder");
 	MainWindow w(nullptr, config_file);
 	w.show();
 	return a.exec();

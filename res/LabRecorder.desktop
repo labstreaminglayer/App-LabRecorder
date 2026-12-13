@@ -6,3 +6,4 @@ Exec=LabRecorder
 Icon=LabRecorder
 Terminal=false
 Categories=Science;Utility;
+StartupWMClass=LabRecorder
