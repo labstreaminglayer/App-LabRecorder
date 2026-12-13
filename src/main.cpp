@@ -11,6 +11,8 @@ int main(int argc, char *argv[]) {
 			config_file = argv[k + 1];
 
 	QApplication a(argc, argv);
+	// Not the executable's name, which is AppRun in the AppImage: config files are looked up by it.
+	QApplication::setApplicationName("LabRecorder");
 	QApplication::setWindowIcon(QIcon(":/LabRecorder.png"));
 	// Wayland docks find the app's icon through its .desktop file.
 	QGuiApplication::setDesktopFileName("LabRecorder");

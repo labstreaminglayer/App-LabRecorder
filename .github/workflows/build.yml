@@ -256,11 +256,16 @@ jobs:
           curl -fsSLO $base/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
           chmod +x linuxdeploy*.AppImage
           export LDAI_OUTPUT=LabRecorder-$version-Linux_x86_64.AppImage
+          # Wayland as well as X11 (the default)
+          ls "$QT_ROOT_DIR/plugins/platforms"
+          export EXTRA_PLATFORM_PLUGINS="libqwayland-generic.so;libqwayland-egl.so"
           ./linuxdeploy-x86_64.AppImage --appdir AppDir --plugin qt --output appimage \
             --executable AppDir/usr/bin/LabRecorder \
             --desktop-file AppDir/usr/share/applications/LabRecorder.desktop \
             --icon-file AppDir/usr/share/icons/hicolor/256x256/apps/LabRecorder.png
           ls -la *.AppImage *.tar.gz
+          ls AppDir/usr/plugins AppDir/usr/plugins/platforms
+          test -e AppDir/usr/plugins/platforms/libqwayland-generic.so
 
       - name: Test on other distributions
         shell: bash
