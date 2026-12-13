@@ -5,6 +5,7 @@ add_library(lslrecorder STATIC
     src/config.cpp
     src/path_resolver.cpp
     src/recording_session.cpp
+    src/stream_selector.cpp
 )
 add_library(LSLRecorder::core ALIAS lslrecorder)
 target_include_directories(lslrecorder PUBLIC
