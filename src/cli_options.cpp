@@ -5,6 +5,8 @@
 #include <lslrecorder/recording_session.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <optional>
 
 namespace fs = std::filesystem;
@@ -23,6 +25,7 @@ std::string cli_usage(const std::string &program) {
 		"       " + p + " [options] -o outputfile \"query\" ...\n"
 		"       " + p + " [options] --bids --sub LABEL --task LABEL \"query\" ...\n"
 		"       " + p + " -c LabRecorder.cfg [options] [\"query\" ...]\n"
+		"       " + p + " --rcs [options] [\"query\" ...]\n"
 		"\n"
 		"Records the LSL streams matching each query, e.g. \"type='EEG'\". Wrap each query in\n"
 		"double quotes and its string values in single quotes. A query that matches no stream\n"
@@ -36,6 +39,11 @@ std::string cli_usage(const std::string &program) {
 		"  -o, --output FILE  record to FILE (then every positional argument is a query)\n"
 		"  --watch            start even if a stream is missing and record it once it appears\n"
 		"  --no-stdin         ignore standard input; stop only with Ctrl+C or SIGTERM\n"
+		"  --rcs              do not record yet: wait for remote control commands (select,\n"
+		"                     filename, start, stop, update) as the GUI does, on port\n"
+		"                     --rcs-port N (default: the config's RCSPort, else 22345).\n"
+		"                     Queries and RequiredStreams are the initial selection.\n"
+		"                     Enter or Ctrl+C stops any recording and quits.\n"
 		"\n"
 		"File naming, relative to the study root:\n"
 		"  --root DIR         study root (default: the config's, else the current folder)\n"
@@ -54,7 +62,7 @@ std::string cli_usage(const std::string &program) {
 
 namespace {
 const char *const value_options[] = {"-c", "--config", "-o", "--output", "--root", "--template",
-	"--sub", "--ses", "--task", "--acq", "--datatype", "--run", "--suffix"};
+	"--sub", "--ses", "--task", "--acq", "--datatype", "--run", "--suffix", "--rcs-port"};
 
 int parse_run(const std::string &s) {
 	size_t used = 0;
@@ -85,6 +93,8 @@ CliPlan plan_cli(const std::vector<std::string> &args) {
 			bids = true;
 		else if (a == "--no-sourcedata")
 			sourcedata = false;
+		else if (a == "--rcs")
+			plan.rcs = true;
 		else if (a.size() > 1 && a[0] == '-') {
 			std::string value;
 			if (const auto eq = a.find('='); eq != std::string::npos) {
@@ -103,6 +113,7 @@ CliPlan plan_cli(const std::vector<std::string> &args) {
 			positional.push_back(a);
 	}
 	const auto has = [&](const char *key) { return opt.count(key) > 0; };
+	plan.rcs = plan.rcs || has("--rcs-port");
 
 	Config cfg;
 	if (has("--config")) {
@@ -113,10 +124,16 @@ CliPlan plan_cli(const std::vector<std::string> &args) {
 		std::vector<std::string> invalid;
 		plan.sync_options = parse_sync_options(cfg.get_list("OnlineSync"), &invalid);
 		for (const auto &entry : invalid) plan.warnings.push_back("Invalid OnlineSync entry: " + entry);
+		plan.rcs_port = uint16_t(cfg.get_int("RCSPort", plan.rcs_port));
+	}
+	if (has("--rcs-port")) {
+		const int port = std::atoi(opt["--rcs-port"].c_str());
+		if (port < 1 || port > 65535) throw CliUsageError("--rcs-port needs a port number");
+		plan.rcs_port = uint16_t(port);
 	}
 
 	// Where to record: -o, the legacy first argument, or a name built from a template.
-	const bool generated = !has("--output") && (bids || has("--template") || has("--config"));
+	const bool generated = !has("--output") && (bids || has("--template") || has("--config") || plan.rcs);
 	if (has("--output"))
 		plan.output = path_from_utf8(opt["--output"]);
 	else if (!generated) {
@@ -125,57 +142,80 @@ CliPlan plan_cli(const std::vector<std::string> &args) {
 		positional.erase(positional.begin());
 	}
 	plan.queries = positional;
-	if (plan.queries.empty() && plan.required.empty())
+	if (plan.queries.empty() && plan.required.empty() && !plan.rcs)
 		throw CliUsageError("No streams to record: give a query or a config with RequiredStreams");
 	if (!generated) return plan;
 
-	std::string root, tpl;
+	CliNaming n;
 	if (cfg.contains("StorageLocation")) {
 		if (cfg.contains("StudyRoot") || cfg.contains("PathTemplate"))
 			throw CliUsageError("StorageLocation cannot be used with StudyRoot or PathTemplate");
 		const auto location = split_storage_location(cfg.get("StorageLocation"));
-		root = location.root;
-		tpl = location.path_template;
+		n.root = location.root;
+		n.tpl = location.path_template;
 	}
-	if (cfg.contains("StudyRoot")) root = cfg.get("StudyRoot");
-	if (cfg.contains("PathTemplate")) tpl = cfg.get("PathTemplate");
-	if (has("--root")) root = opt["--root"];
-	if (has("--template")) tpl = opt["--template"];
+	if (cfg.contains("StudyRoot")) n.root = cfg.get("StudyRoot");
+	if (cfg.contains("PathTemplate")) n.tpl = cfg.get("PathTemplate");
+	if (has("--root")) n.root = opt["--root"];
+	if (has("--template")) n.tpl = opt["--template"];
 	if (bids && has("--template")) throw CliUsageError("--bids and --template cannot be combined");
-	bids = bids || tpl.empty(); // as in the GUI, a config without a template means BIDS
+	n.bids = bids || n.tpl.empty(); // as in the GUI, a config without a template means BIDS
 
-	TemplateFields fields;
-	fields.participant = opt["--sub"];
-	fields.session = opt["--ses"];
-	fields.task = opt["--task"];
-	fields.acquisition = opt["--acq"];
-	fields.datatype = has("--datatype") ? opt["--datatype"] : "eeg";
-	fields.run_width = cfg.get_int("BidsRunDigits", 2);
-	std::optional<int> run;
-	if (has("--run")) run = parse_run(opt["--run"]);
+	n.fields.participant = opt["--sub"];
+	n.fields.session = opt["--ses"];
+	n.fields.task = opt["--task"];
+	n.fields.acquisition = opt["--acq"];
+	n.fields.datatype = has("--datatype") ? opt["--datatype"] : "eeg";
+	n.fields.run_width = cfg.get_int("BidsRunDigits", 2);
+	n.bids_options.use_sourcedata = sourcedata && cfg.get_bool("BidsSourcedata", true);
+	n.bids_options.suffix = has("--suffix") ? opt["--suffix"] : cfg.get("BidsSuffix");
+	if (has("--run")) n.run = parse_run(opt["--run"]);
+	if (!plan.rcs) plan.output = next_output(n, plan.warnings); // remotely, names are made at start
+	plan.naming = n;
+	return plan;
+}
 
-	if (bids) {
+fs::path next_output(const CliNaming &n, std::vector<std::string> &warnings) {
+	TemplateFields fields = n.fields;
+	std::string tpl = n.tpl;
+	if (n.bids) {
 		if (fields.participant.empty() || fields.task.empty())
-			throw CliUsageError("BIDS file names need --sub and --task");
-		BidsOptions bo;
-		bo.use_sourcedata = sourcedata && cfg.get_bool("BidsSourcedata", true);
-		bo.suffix = has("--suffix") ? opt["--suffix"] : cfg.get("BidsSuffix");
-		if (run != 0) fields.run = run.value_or(1); // the template has %r only if a run is set
-		tpl = bids_template(fields, bo);
-		for (const auto &p : validate_bids(fields, bo))
-			plan.warnings.push_back("The file name is not BIDS-compliant: " + p);
+			throw CliUsageError("BIDS file names need a participant (--sub) and a task (--task)");
+		if (n.run != 0) fields.run = n.run.value_or(1); // the template has %r only if a run is set
+		tpl = bids_template(fields, n.bids_options);
+		for (const auto &p : validate_bids(fields, n.bids_options))
+			warnings.push_back("The file name is not BIDS-compliant: " + p);
 	} else
-		fields.number = run.value_or(1);
+		fields.number = n.run.value_or(1);
 
-	const fs::path base = path_from_utf8(root);
+	const fs::path base = path_from_utf8(n.root);
 	const auto path_for = [&](const TemplateFields &f) { return base / path_from_utf8(expand_template(tpl, f)); };
-	const char *counter = bids ? "%r" : "%n";
-	if (!run && tpl.find(counter) != std::string::npos)
-		(bids ? fields.run : fields.number) = find_next_free_run([&](int n) {
+	if (!n.run && tpl.find(n.bids ? "%r" : "%n") != std::string::npos)
+		(n.bids ? fields.run : fields.number) = find_next_free_run([&](int run) {
 			auto f = fields;
-			(bids ? f.run : f.number) = n;
+			(n.bids ? f.run : f.number) = run;
 			return path_for(f);
 		});
-	plan.output = path_for(fields);
-	return plan;
+	return path_for(fields);
+}
+
+void apply_filename_options(
+	CliNaming &n, const std::vector<std::pair<std::string, std::string>> &options) {
+	n.run.reset();
+	for (const auto &[option, value] : options) {
+		if (option == "root") n.root = value;
+		else if (option == "template") {
+			n.bids = false;
+			n.tpl = value;
+		} else if (option == "task") n.fields.task = value;
+		else if (option == "run") n.run = std::max(0, std::atoi(value.c_str()));
+		else if (option == "participant") n.fields.participant = value;
+		else if (option == "session") n.fields.session = value;
+		else if (option == "acquisition") n.fields.acquisition = value;
+		else if (option == "suffix") n.bids_options.suffix = value;
+		else if (option == "modality") {
+			n.fields.datatype = value;
+			for (auto &c : n.fields.datatype) c = char(std::tolower(static_cast<unsigned char>(c)));
+		}
+	}
 }

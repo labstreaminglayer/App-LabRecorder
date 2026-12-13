@@ -97,11 +97,13 @@ Existing files are renamed rather than overwritten, as in the GUI.
 
 Stop the recording with Enter, Ctrl+C or SIGTERM; it then catches up as described above, and a second press stops waiting.
 If standard input is closed, the recording stops; use `--no-stdin` to run in the background and stop it with a signal.
+With `--rcs`, it does not record right away but waits for the remote control commands described below, and can make several recordings in a row.
 Run `LabRecorderCLI --help` for all options.
 
 ## Remote Control
 
 If you check the box to EnableRCS then LabRecorder exposes some rudimentary controls via TCP socket.
+`LabRecorderCLI --rcs` accepts the same commands without a window (see `LabRecorderCLI --help`); its initial stream selection comes from its queries and the config's `RequiredStreams`, and it names files from the `filename` command, or `-o`.
 
 Currently supported commands include:
 * `select all`

@@ -2,6 +2,7 @@
 
 #include <lslrecorder/path_resolver.hpp>
 #include <lslrecorder/recording_session.hpp>
+#include <lslrecorder/remote_control.hpp>
 #include <lslrecorder/stream_selector.hpp>
 #include <lslrecorder/xdf_writer.hpp>
 
@@ -9,6 +10,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
+#include <mutex>
 #include <thread>
 
 #ifdef _WIN32
@@ -57,21 +59,140 @@ static void install_stop_handlers() {
 #endif
 }
 
-static int run(const std::string &program, const std::vector<std::string> &args) {
+// The recording in progress, if any. With remote control, guarded by `mut`.
+struct Recorder {
+	std::mutex mut;
 	CliPlan plan;
+	StreamSelector selector;
+	std::unique_ptr<RecordingSession> session;
+	std::string out;   // the current file, for messages
+	int handled = 0;   // stop requests acted on for this recording: 1 stopping, 2 finishing
+	bool incomplete = false;
+
+	/// Returns false (after saying why) if the file cannot be opened.
+	bool start(const std::vector<lsl::stream_info> &streams, std::vector<std::string> watchfor,
+		const std::filesystem::path &file) {
+		out = path_to_utf8(std::filesystem::path(file).make_preferred());
+		auto writer = std::make_unique<XdfDataWriter>();
+		try {
+			if (const auto moved = prepare_output_path(file, CollisionPolicy::RenameExisting))
+				std::cout << "Moved the existing file to " << path_to_utf8(*moved) << '\n';
+			writer->open(file);
+		} catch (const std::exception &e) {
+			std::cerr << e.what() << '\n';
+			return false;
+		}
+		if (!watchfor.empty()) std::cout << "Waiting for " << watchfor.size() << " missing stream(s).\n";
+		SessionOptions options;
+		options.watchfor = std::move(watchfor);
+		options.sync_options = plan.sync_options;
+		std::cout << "Recording to " << out << '\n';
+		session = std::make_unique<RecordingSession>(std::move(writer), streams, std::move(options));
+		handled = 0;
+		return true;
+	}
+
+	void stop() {
+		const char *again = plan.read_stdin ? "Enter or Ctrl+C" : "Ctrl+C";
+		std::cout << "Stopping; press " << again << " again to stop waiting for late data." << std::endl;
+		session->request_stop();
+		handled = 1;
+	}
+
+	/// Acts on stop requests and reports a finished recording. Call every 100 ms or so.
+	void tick() {
+		if (!session) return;
+		const int requested = stop_requests.load();
+		if (requested >= 1 && handled < 1) stop();
+		// After Stop, streams catch up to the stop time. A second request, or no progress for a
+		// while, ends collection; if even that does not finish the file, give up without running
+		// destructors a stuck worker may block.
+		const auto stall = 5s;
+		const auto idle = handled ? session->status().idle : 0ms;
+		if (handled == 1 && (requested >= 2 || idle >= stall)) {
+			if (requested < 2)
+				std::cerr << "No progress for " << stall.count() << " s; finishing the file now.\n";
+			else
+				std::cerr << "Finishing the file now.\n";
+			session->finish_now();
+			handled = 2;
+		} else if (handled == 2 && (requested >= 3 || idle >= 2 * stall)) {
+			std::cerr << "The recording could not be finalized and may be incomplete: " << out << std::endl;
+			std::_Exit(3);
+		}
+		if (!session->wait_for(0ms)) return;
+		for (const auto &s : session->status().streams)
+			if (s.ended_early)
+				std::cerr << "Warning: " << s.name << " may be missing data from before the stop ("
+						  << s.end_reason << ").\n";
+		if (const auto error = session->error(); !error.empty()) {
+			std::cerr << "The recording is incomplete: " << error << std::endl;
+			incomplete = true;
+		} else if (plan.rcs)
+			std::cout << "Finished " << out << std::endl;
+		session.reset();
+	}
+
+	/// A remote control command, on the server's thread.
+	std::string command(const RemoteCommand &c) {
+		using K = RemoteCommand::Kind;
+		std::lock_guard lock(mut);
+		std::cout << "Remote: " << c.line << std::endl;
+		switch (c.kind) {
+		case K::Start: {
+			if (session) return "WARNING already recording";
+			if (stop_requests > 0) return "ERROR shutting down";
+			if (!selector.any_checked()) return "ERROR no streams selected";
+			const auto streams = selector.refresh();
+			std::filesystem::path file = plan.output;
+			try {
+				std::vector<std::string> warnings;
+				if (plan.naming) file = next_output(*plan.naming, warnings);
+				for (const auto &w : warnings) std::cerr << "Warning: " << w << '\n';
+			} catch (const std::exception &e) {
+				std::cerr << e.what() << '\n';
+				return "ERROR failed to start recording";
+			}
+			return start(streams, selector.watch_queries(), file) ? "OK" : "ERROR failed to start recording";
+		}
+		case K::Stop:
+			if (session && handled == 0) stop();
+			return "OK";
+		case K::Update: selector.refresh(); return "OK";
+		case K::Filename:
+			if (!plan.naming) plan.naming.emplace(); // -o no longer applies
+			apply_filename_options(*plan.naming, c.options);
+			return "OK";
+		case K::SelectAll: selector.set_all(true); return "OK";
+		case K::SelectNone: selector.set_all(false); return "OK";
+		case K::Select:
+			switch (selector.select(c.query)) {
+			case StreamSelector::SelectResult::Selected: return "OK";
+			case StreamSelector::SelectResult::NoMatches: return "WARNING no streams matched";
+			default: return "ERROR invalid select query";
+			}
+		case K::Unknown: break;
+		}
+		return "ERROR unknown command";
+	}
+};
+
+static int run(const std::string &program, const std::vector<std::string> &args) {
+	Recorder r;
 	try {
-		plan = plan_cli(args);
+		r.plan = plan_cli(args);
 	} catch (const std::exception &e) {
 		std::cerr << e.what() << "\n\n" << cli_usage(program);
 		return 1;
 	}
+	const auto &plan = r.plan;
 	if (plan.help) {
 		std::cout << cli_usage(program);
 		return 0;
 	}
 	for (const auto &w : plan.warnings) std::cerr << "Warning: " << w << '\n';
 
-	StreamSelector selector;
+	auto &selector = r.selector;
 	selector.require(plan.required);
 	const auto found = lsl::resolve_streams();
 	selector.update(found);
@@ -86,38 +207,36 @@ static int run(const std::string &program, const std::vector<std::string> &args)
 			}
 		if (matched.empty()) {
 			std::cout << '"' << query << "\" matched no stream!\n";
-			if (!plan.watch) return 2;
+			if (!plan.watch && !plan.rcs) return 2;
 			watchfor.push_back(query);
 		}
 		selector.select(matched);
 	}
 	const auto streams = selector.update(found);
-	for (const auto &label : selector.missing_labels()) {
-		std::cout << "Required stream " << label << " is not available!\n";
-		if (!plan.watch) return 2;
-	}
+	if (!plan.rcs)
+		for (const auto &label : selector.missing_labels()) {
+			std::cout << "Required stream " << label << " is not available!\n";
+			if (!plan.watch) return 2;
+		}
 	for (auto &q : selector.watch_queries()) watchfor.push_back(std::move(q));
-	if (!watchfor.empty()) std::cout << "Waiting for " << watchfor.size() << " missing stream(s).\n";
 
-	const std::string out = path_to_utf8(std::filesystem::path(plan.output).make_preferred());
-	auto writer = std::make_unique<XdfDataWriter>();
-	try {
-		if (const auto moved = prepare_output_path(plan.output, CollisionPolicy::RenameExisting))
-			std::cout << "Moved the existing file to " << path_to_utf8(*moved) << '\n';
-		writer->open(plan.output);
-	} catch (const std::exception &e) {
-		std::cerr << e.what() << '\n';
-		return 3;
-	}
-
-	SessionOptions options;
-	options.watchfor = std::move(watchfor);
-	options.sync_options = plan.sync_options;
 	install_stop_handlers();
-	std::cout << "Recording to " << out << '\n';
-	std::cout << "Starting the recording, press " << (plan.read_stdin ? "Enter or " : "")
-			  << "Ctrl+C to quit" << std::endl;
-	RecordingSession session(std::move(writer), streams, std::move(options));
+	const char *keys = plan.read_stdin ? "Enter or Ctrl+C" : "Ctrl+C";
+	std::unique_ptr<RemoteControlServer> rcs;
+	if (plan.rcs) {
+		try {
+			rcs = std::make_unique<RemoteControlServer>(
+				plan.rcs_port, [&r](const RemoteCommand &c, auto reply) { reply(r.command(c)); });
+		} catch (const std::exception &e) {
+			std::cerr << e.what() << std::endl;
+			return 1;
+		}
+		std::cout << "Waiting for remote control commands on port " << rcs->port() << "; press " << keys
+				  << " to quit" << std::endl;
+	} else {
+		if (!r.start(streams, std::move(watchfor), plan.output)) return 3;
+		std::cout << "Starting the recording, press " << keys << " to quit" << std::endl;
+	}
 
 	if (plan.read_stdin)
 		std::thread([] {
@@ -129,42 +248,18 @@ static int run(const std::string &program, const std::vector<std::string> &args)
 			while (std::getline(std::cin, line)) ++stop_requests;
 		}).detach();
 
-	// After Stop, streams catch up to the stop time. A second request, or no progress for a while,
-	// ends collection; if even that does not finish the file, give up without running destructors
-	// a stuck worker may block.
-	const auto stall = 5s;
-	int handled = 0;
-	while (!session.wait_for(100ms)) {
-		const int requested = stop_requests.load();
-		if (requested >= 1 && handled < 1) {
-			std::cout << "Stopping; press " << (plan.read_stdin ? "Enter or " : "")
-					  << "Ctrl+C again to stop waiting for late data." << std::endl;
-			session.request_stop();
-			handled = 1;
+	// Without remote control, run until the recording is finished; with it, until asked to quit.
+	for (;;) {
+		{
+			std::lock_guard lock(r.mut);
+			r.tick();
+			if (!r.session && (!plan.rcs || stop_requests > 0)) break;
 		}
-		const auto idle = handled ? session.status().idle : 0ms;
-		if (handled == 1 && (requested >= 2 || idle >= stall)) {
-			if (requested < 2)
-				std::cerr << "No progress for " << stall.count() << " s; finishing the file now.\n";
-			else
-				std::cerr << "Finishing the file now.\n";
-			session.finish_now();
-			handled = 2;
-		} else if (handled == 2 && (requested >= 3 || idle >= 2 * stall)) {
-			std::cerr << "The recording could not be finalized and may be incomplete: " << out << std::endl;
-			std::_Exit(3);
-		}
+		std::this_thread::sleep_for(100ms);
 	}
+	rcs.reset();
 	done = true;
-	for (const auto &s : session.status().streams)
-		if (s.ended_early)
-			std::cerr << "Warning: " << s.name << " may be missing data from before the stop ("
-					  << s.end_reason << ").\n";
-	if (const auto error = session.error(); !error.empty()) {
-		std::cerr << "The recording is incomplete: " << error << std::endl;
-		return 4;
-	}
-	return 0;
+	return r.incomplete ? 4 : 0;
 }
 
 #ifdef _WIN32

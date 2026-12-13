@@ -11,6 +11,7 @@
 // LSL
 #include <lsl_cpp.h>
 #include <lslrecorder/path_resolver.hpp>
+#include <lslrecorder/remote_control.hpp>
 #include <lslrecorder/stream_selector.hpp>
 
 namespace Ui {
@@ -20,8 +21,6 @@ class MainWindow;
 namespace lslrecorder {
 class RecordingSession;
 }
-class RemoteControlSocket;
-class QTcpSocket;
 
 class MainWindow : public QMainWindow {
 	Q_OBJECT
@@ -45,9 +44,6 @@ private slots:
 	void enableRcs(bool bEnable);
 	void rcsCheckBoxChanged(bool checked);
 	void rcsUpdateFilename(QString s);
-	void rcsStartRecording(QTcpSocket *sock);
-	void rcsSelectStreams(const QString &query, QTcpSocket *sock);
-	void rcsStopRecording();
 	void rcsportValueChangedInt(int value);
 
 private:
@@ -72,13 +68,14 @@ private:
 	void save_config(QString filename);
 
 	void finishRecording();
+	std::string handleRemote(const lslrecorder::RemoteCommand &command);
 	void confirmFinishNow();
 
 	std::unique_ptr<lslrecorder::RecordingSession> currentRecording;
 	bool finishing = false;          // Stop was requested; the file is still being finalized
 	bool finishNowRequested = false; // the user stopped waiting for late data
 	std::map<std::string, QString> watchLabels; // watchlist query -> stream label, for warnings
-	std::unique_ptr<RemoteControlSocket> rcs;
+	std::unique_ptr<lslrecorder::RemoteControlServer> rcs;
 
 	int startTime;
 	QString recordingPath; // resolved once at start so %datetime etc. cannot drift

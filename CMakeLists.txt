@@ -145,7 +145,7 @@ endif()
 # AUTOMOC/AUTOUIC/AUTORCC are enabled per GUI target below so Qt tooling never touches
 # liblslrecorder, xdfwriter or LabRecorderCLI.
 if(LABRECORDER_BUILD_GUI)
-    find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network)
+    find_package(Qt6 REQUIRED COMPONENTS Core Widgets)
 
     # macOS: Work around deprecated AGL framework issue in some Qt6 builds
     if(APPLE AND TARGET WrapOpenGL::WrapOpenGL)
@@ -185,15 +185,12 @@ if(LABRECORDER_BUILD_GUI)
         src/mainwindow.cpp
         src/mainwindow.h
         src/mainwindow.ui
-        src/tcpinterface.h
-        src/tcpinterface.cpp
     )
 
     target_link_libraries(${PROJECT_NAME} PRIVATE
         LSLRecorder::xdf
         Qt6::Core
         Qt6::Widgets
-        Qt6::Network
         Threads::Threads
         LSL::lsl
     )
@@ -204,11 +201,9 @@ if(LABRECORDER_BUILD_GUI)
         src/mainwindow.cpp
         src/mainwindow.h
         src/mainwindow.ui
-        src/tcpinterface.cpp
-        src/tcpinterface.h
     )
     target_link_libraries(teststreamselection PRIVATE
-        LSLRecorder::xdf Qt6::Core Qt6::Widgets Qt6::Network Threads::Threads LSL::lsl
+        LSLRecorder::xdf Qt6::Core Qt6::Widgets Threads::Threads LSL::lsl
     )
     set_target_properties(${PROJECT_NAME} teststreamselection PROPERTIES
         AUTOMOC ON AUTOUIC ON AUTORCC ON
@@ -238,7 +233,7 @@ target_link_libraries(${PROJECT_NAME}CLI PRIVATE
 # =============================================================================
 if(PROJECT_IS_TOP_LEVEL)
     enable_testing()
-    foreach(_test IN ITEMS path_resolver config)
+    foreach(_test IN ITEMS path_resolver config remote_control)
         add_executable(test_${_test} tests/unit/test_${_test}.cpp)
         target_link_libraries(test_${_test} PRIVATE LSLRecorder::core)
         add_test(NAME ${_test} COMMAND test_${_test})
@@ -417,7 +412,7 @@ else()
     set(CPACK_DEBIAN_FILE_NAME "${CPACK_PACKAGE_FILE_NAME}.deb")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS OFF)
     if(LABRECORDER_BUILD_GUI)
-        set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6widgets6, libqt6network6")
+        set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6widgets6")
     endif()
 endif()
 
