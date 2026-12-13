@@ -217,6 +217,97 @@ jobs:
           if-no-files-found: ignore
 
   # ===========================================================================
+  # Portable Linux build (#138): an AppImage with Qt 6.8, and the CLI, built on
+  # the oldest supported Ubuntu so they run on that and newer distributions
+  # ===========================================================================
+  appimage:
+    name: Linux AppImage
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install CMake
+        uses: lukka/get-cmake@latest
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0 libfuse2
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          cache: true
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib -DLSL_FETCH_IF_MISSING=ON
+          cmake --build build --parallel
+          DESTDIR=$PWD/AppDir cmake --install build
+
+      - name: Make AppImage and CLI archive
+        shell: bash
+        run: |
+          set -e
+          version=$(sed -n 's/^set(CPACK_PACKAGE_VERSION "\(.*\)")$/\1/p' build/CPackConfig.cmake)
+          # The CLI needs only liblsl, so a plain archive runs anywhere with glibc >= 2.35.
+          cli=LabRecorderCLI-$version-Linux_x86_64
+          mkdir -p $cli/bin $cli/lib/LabRecorder
+          cp AppDir/usr/bin/LabRecorderCLI $cli/bin/
+          cp -a AppDir/usr/lib/LabRecorder/liblsl.so* $cli/lib/LabRecorder/
+          cp LabRecorder.cfg LICENSE README.md $cli/
+          tar czf $cli.tar.gz $cli
+          base=https://github.com/linuxdeploy
+          curl -fsSLO $base/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl -fsSLO $base/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x linuxdeploy*.AppImage
+          export LDAI_OUTPUT=LabRecorder-$version-Linux_x86_64.AppImage
+          # Wayland as well as X11 (the default)
+          ls "$QT_ROOT_DIR/plugins/platforms"
+          export EXTRA_PLATFORM_PLUGINS="libqwayland-generic.so;libqwayland-egl.so"
+          ./linuxdeploy-x86_64.AppImage --appdir AppDir --plugin qt --output appimage \
+            --executable AppDir/usr/bin/LabRecorder \
+            --desktop-file AppDir/usr/share/applications/LabRecorder.desktop \
+            --icon-file AppDir/usr/share/icons/hicolor/256x256/apps/LabRecorder.png
+          ls -la *.AppImage *.tar.gz
+          ls AppDir/usr/plugins AppDir/usr/plugins/platforms
+          test -e AppDir/usr/plugins/platforms/libqwayland-generic.so
+
+      - name: Test on other distributions
+        shell: bash
+        run: |
+          set -e
+          for image in archlinux:latest fedora:latest debian:12; do
+            echo "::group::$image"
+            docker run --rm -v "$PWD:/w" -w /w -e APPIMAGE_EXTRACT_AND_RUN=1 "$image" bash -c '
+              set -e
+              # A virtual X display, and what a desktop has anyway: OpenGL, EGL, fontconfig
+              if command -v pacman >/dev/null; then pacman -Sy --noconfirm --needed xorg-server-xvfb libglvnd fontconfig >/dev/null
+              elif command -v dnf >/dev/null; then dnf install -y -q xorg-x11-server-Xvfb libglvnd-opengl libglvnd-egl fontconfig >/dev/null
+              else apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libgl1 libegl1 libopengl0 libfontconfig1 >/dev/null; fi
+              tar xzf LabRecorderCLI-*.tar.gz -C /tmp
+              /tmp/LabRecorderCLI-*/bin/LabRecorderCLI --help | head -2
+              Xvfb :99 & export DISPLAY=:99; sleep 2
+              status=0; timeout 10 ./LabRecorder-*.AppImage || status=$?
+              echo "LabRecorder still running after 10 s: $([ $status = 124 ] && echo yes || echo "no, exit $status")"
+              test $status = 124'
+            echo "::endgroup::"
+          done
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: package-linux-portable
+          path: |
+            *.AppImage
+            LabRecorderCLI-*.tar.gz
+
+  # ===========================================================================
   # macOS Signing and Notarization
   # ===========================================================================
   sign-macos:
@@ -335,7 +426,7 @@ jobs:
   # ===========================================================================
   release:
     name: Upload to Release
-    needs: [build, sign-macos]
+    needs: [build, appimage, sign-macos]
     if: github.event_name == 'release' && !failure() && !cancelled()
     runs-on: ubuntu-latest
 
@@ -352,4 +443,5 @@ jobs:
             artifacts/package-macos-signed/*.tar.gz
             artifacts/package-ubuntu-*/*.tar.gz
             artifacts/package-ubuntu-*/*.deb
+            artifacts/package-linux-portable/*
             artifacts/package-windows-*/*.zip
