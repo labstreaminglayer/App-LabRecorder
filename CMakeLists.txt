@@ -176,6 +176,7 @@ add_subdirectory(xdfwriter)
 
 # liblslrecorder core library (pure C++20, no Qt)
 add_subdirectory(libs/lslrecorder)
+add_subdirectory(libs/writer_xdf)
 
 # GUI application
 if(LABRECORDER_BUILD_GUI)
@@ -191,8 +192,7 @@ if(LABRECORDER_BUILD_GUI)
     )
 
     target_link_libraries(${PROJECT_NAME} PRIVATE
-        LSLRecorder::core
-        xdfwriter
+        LSLRecorder::xdf
         Qt6::Core
         Qt6::Widgets
         Qt6::Network
@@ -211,7 +211,7 @@ if(LABRECORDER_BUILD_GUI)
         src/tcpinterface.h
     )
     target_link_libraries(teststreamselection PRIVATE
-        LSLRecorder::core xdfwriter Qt6::Core Qt6::Widgets Qt6::Network Threads::Threads LSL::lsl
+        LSLRecorder::xdf Qt6::Core Qt6::Widgets Qt6::Network Threads::Threads LSL::lsl
     )
     set_target_properties(${PROJECT_NAME} teststreamselection PROPERTIES
         AUTOMOC ON AUTOUIC ON AUTORCC ON
@@ -232,7 +232,7 @@ add_executable(${PROJECT_NAME}CLI
     src/recording.cpp
 )
 target_link_libraries(${PROJECT_NAME}CLI PRIVATE
-    xdfwriter
+    LSLRecorder::xdf
     Threads::Threads
     LSL::lsl
 )
@@ -247,6 +247,10 @@ if(PROJECT_IS_TOP_LEVEL)
         target_link_libraries(test_${_test} PRIVATE LSLRecorder::core)
         add_test(NAME ${_test} COMMAND test_${_test})
     endforeach()
+    add_executable(test_xdf_writer tests/writer/test_xdf_writer.cpp)
+    target_link_libraries(test_xdf_writer PRIVATE LSLRecorder::xdf)
+    target_include_directories(test_xdf_writer PRIVATE tests/unit)
+    add_test(NAME xdf_writer COMMAND test_xdf_writer)
 endif()
 
 # =============================================================================

@@ -1,7 +1,6 @@
 #ifndef RECORDING_H
 #define RECORDING_H
 
-#include "xdfwriter.h"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -9,6 +8,7 @@
 #include <iostream>
 #include <list>
 #include <lsl_cpp.h>
+#include <lslrecorder/data_writer.hpp>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -33,7 +33,7 @@ const double max_open_wait = 5;
 // maximum time that we wait to join a thread, in seconds
 const std::chrono::seconds max_join_wait(5);
 
-using streamid_t = uint32_t;
+using streamid_t = lslrecorder::StreamId;
 
 // pointer to a thread
 using thread_p = std::unique_ptr<std::thread>;
@@ -55,7 +55,7 @@ class recording {
 public:
 	/**
 	 * Construct a new background recording process.
-	 * @param filename The file name to record to (should end in .xdf).
+	 * @param writer   An opened writer for the output file (e.g. lslrecorder::XdfDataWriter).
 	 * @param streams  An array of LSL streaminfo's that identify the set of streams to record into
 	 *the file.
 	 * @param watchfor An optional "watchlist" of LSL query predicates (see lsl::resolve_bypred) to
@@ -64,7 +64,7 @@ public:
 	 *there").
 	 * @param collect_offsets Whether to collect time offset measurements periodically.
 	 */
-	recording(const std::filesystem::path &filename, const std::vector<lsl::stream_info> &streams,
+	recording(std::unique_ptr<lslrecorder::IDataWriter> writer, const std::vector<lsl::stream_info> &streams,
 		const std::vector<std::string> &watchfor, std::map<std::string, int> syncOptions,
 		bool collect_offsets = true);
 
@@ -76,12 +76,10 @@ public:
 	void requestStop() noexcept;
 
 private:
-	// the file stream
-	XDFWriter file_; // the file output stream
+	std::unique_ptr<lslrecorder::IDataWriter> writer_; // the file output
 	// static information
 	bool offsets_enabled_; // whether to collect time offset information alongside with the stream
 						   // contents
-	bool unsorted_;		   // whether this file may contain unsorted chunks (e.g., of late streams)
 
 	// streamid allocation
 	std::atomic<streamid_t> streamid_; // the highest streamid allocated so far
@@ -137,8 +135,13 @@ private:
 
 	// sample collection loop for a numeric stream
 	template <class T>
-	void typed_transfer_loop(streamid_t streamid, double srate, const inlet_p &in,
-		double &first_timestamp, double &last_timestamp, uint64_t &sample_count);
+	void typed_transfer_loop(
+		streamid_t streamid, const inlet_p &in, lslrecorder::StreamSummary &summary);
+
+	// hand a chunk of samples to the writer
+	template <class T>
+	void write_chunk(streamid_t streamid, const std::vector<double> &timestamps,
+		const std::vector<T> &chunk);
 
 	// === phase registration & condition checks ===
 	// writing is coordinated across threads in three phases to keep the file chunks sorted

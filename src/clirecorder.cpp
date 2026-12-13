@@ -1,5 +1,5 @@
 #include "recording.h"
-#include "xdfwriter.h"
+#include <lslrecorder/xdf_writer.hpp>
 
 int main(int argc, char **argv) {
 	if (argc < 3 || (argc == 2 && std::string(argv[1]) == "-h")) {
@@ -32,8 +32,15 @@ int main(int argc, char **argv) {
 
 	std::vector<std::string> watchfor;
 	std::map<std::string, int> sync_options;
+	auto writer = std::make_unique<lslrecorder::XdfDataWriter>();
+	try {
+		writer->open(argv[1]);
+	} catch (const std::exception &e) {
+		std::cerr << e.what() << '\n';
+		return 3;
+	}
 	std::cout << "Starting the recording, press Enter to quit" << std::endl;
-	recording r(argv[1], recordstreams, watchfor, sync_options, true);
+	recording r(std::move(writer), recordstreams, watchfor, sync_options, true);
 	std::cin.get();
 	return 0;
 }
