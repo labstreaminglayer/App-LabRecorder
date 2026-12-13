@@ -570,16 +570,18 @@ struct RecordingSession::Impl : std::enable_shared_from_this<Impl> {
 		const std::string query = opt.watchfor[index];
 		log(LogLevel::Info, "Watching for a stream with properties " + query);
 		lsl::continuous_resolver resolver(query); // resolves in the background; results() is instant
-		std::set<std::string> known_uids, known_source_ids;
+		// A restarted outlet (new uid, same source) is recovered by its inlet; the same source_id
+		// on another host is a different stream.
+		std::set<std::string> known_uids, known_sources;
+		const auto source = [](const lsl::stream_info &r) { return r.source_id() + '\n' + r.hostname(); };
 		do {
 			for (const auto &r : resolver.results()) {
-				if (known_uids.count(r.uid()) ||
-					(!r.source_id().empty() && known_source_ids.count(r.source_id())))
+				if (known_uids.count(r.uid()) || (!r.source_id().empty() && known_sources.count(source(r))))
 					continue;
 				log(LogLevel::Info, "Found a new stream named " + r.name() + ", adding it to the recording.");
 				if (!spawn([r](Impl &self) { self.record_stream(r, false); })) return;
 				known_uids.insert(r.uid());
-				if (!r.source_id().empty()) known_source_ids.insert(r.source_id());
+				if (!r.source_id().empty()) known_sources.insert(source(r));
 				std::lock_guard lock(mut);
 				watches[index].second = true;
 			}

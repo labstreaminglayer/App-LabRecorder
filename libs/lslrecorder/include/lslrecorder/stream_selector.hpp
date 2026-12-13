@@ -15,8 +15,8 @@ struct StreamIdentity {
 	std::string name, type, source_id, hostname, session_id;
 
 	static StreamIdentity of(const lsl::stream_info &info);
-	/// Same source_id, name and type; without a source_id on either side, same name, type,
-	/// hostname and session_id.
+	/// Same name, type, hostname and source_id; without a source_id on either side, same name,
+	/// type, hostname and session_id.
 	bool matches(const lsl::stream_info &info) const;
 	/// "name (hostname)", the form used in the stream list and in RequiredStreams.
 	std::string label() const;
