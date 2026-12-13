@@ -112,6 +112,29 @@ jobs:
           if grep -qi 'qt' <<< "$deps"; then echo "::error::LabRecorderCLI links Qt"; exit 1; fi
 
       # -----------------------------------------------------------------------
+      # Other projects can use LSLRecorder::core/xdf via add_subdirectory or
+      # find_package (the latter needs an installed liblsl)
+      # -----------------------------------------------------------------------
+      - name: Downstream use of the library
+        if: matrix.config.name == 'Ubuntu 24.04 (CLI only)'
+        shell: bash
+        run: |
+          set -e
+          cmake -S tests/downstream -B build-ds-sub -DCMAKE_BUILD_TYPE=Release -DLABRECORDER_SOURCE_DIR=$PWD
+          cmake --build build-ds-sub --parallel
+          ./build-ds-sub/downstream ds-sub.xdf
+          cmake -S build/_deps/liblsl-src -B build-lsl -DCMAKE_BUILD_TYPE=Release -DLSL_BUILD_TESTING=OFF -DLSL_BUILD_EXAMPLES=OFF
+          cmake --build build-lsl --parallel
+          cmake --install build-lsl --prefix $PWD/lsl-install
+          cmake -S . -B build-dev -DCMAKE_BUILD_TYPE=Release -DLABRECORDER_BUILD_GUI=OFF -DLABRECORDER_INSTALL_DEV=ON \
+            -DLSL_INSTALL_ROOT=$PWD/lsl-install -DCMAKE_INSTALL_PREFIX=$PWD/dev-install
+          cmake --build build-dev --parallel
+          cmake --install build-dev
+          cmake -S tests/downstream -B build-ds-find -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$PWD/dev-install;$PWD/lsl-install"
+          cmake --build build-ds-find --parallel
+          ./build-ds-find/downstream ds-find.xdf
+
+      # -----------------------------------------------------------------------
       # Install
       # -----------------------------------------------------------------------
       - name: Install

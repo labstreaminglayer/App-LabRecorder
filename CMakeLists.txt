@@ -29,7 +29,10 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # =============================================================================
 # Build Options
 # =============================================================================
-option(LABRECORDER_BUILD_GUI "Build the GUI application (requires Qt6)" ON)
+# Off when this project is added to another one with add_subdirectory or FetchContent.
+option(LABRECORDER_BUILD_GUI "Build the GUI application (requires Qt6)" ${PROJECT_IS_TOP_LEVEL})
+option(LABRECORDER_INSTALL_DEV
+    "Also install LSLRecorder::core and ::xdf (headers, static libraries, CMake package) for find_package(LSLRecorder)" OFF)
 
 # =============================================================================
 # LSL Discovery Options
@@ -276,6 +279,8 @@ add_custom_command(TARGET ${PROJECT_NAME}CLI POST_BUILD
         "$<TARGET_FILE_DIR:${PROJECT_NAME}CLI>"
 )
 
+# Installing and packaging the applications is for a top-level build only.
+if(PROJECT_IS_TOP_LEVEL)
 # =============================================================================
 # Installation
 # =============================================================================
@@ -303,6 +308,47 @@ install(TARGETS xdfwriter
     LIBRARY DESTINATION "${INSTALL_LIBDIR}"
     ARCHIVE DESTINATION "${INSTALL_LIBDIR}"
 )
+
+# =============================================================================
+# find_package(LSLRecorder) for other C++ projects
+# =============================================================================
+if(LABRECORDER_INSTALL_DEV)
+    get_target_property(_lsl_imported LSL::lsl IMPORTED)
+    if(NOT _lsl_imported)
+        message(FATAL_ERROR "LABRECORDER_INSTALL_DEV needs an installed liblsl (set LSL_INSTALL_ROOT); "
+            "the package refers to it with find_package(LSL)")
+    endif()
+    set(_cmake_dest "${CMAKE_INSTALL_LIBDIR}/cmake/LSLRecorder")
+    set_target_properties(lslrecorder PROPERTIES EXPORT_NAME core)
+    set_target_properties(lslrecorder_xdf PROPERTIES EXPORT_NAME xdf)
+    install(TARGETS lslrecorder lslrecorder_xdf xdfwriter EXPORT LSLRecorderTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    )
+    install(DIRECTORY libs/lslrecorder/include/ libs/writer_xdf/include/
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    install(EXPORT LSLRecorderTargets NAMESPACE LSLRecorder:: DESTINATION "${_cmake_dest}")
+    # xdfwriter is linked privately but static, so its Boost dependencies reach the consumer.
+    set(LSLRECORDER_BOOST_COMPONENTS "")
+    if(LABRECORDER_XDFZ)
+        set(LSLRECORDER_BOOST_COMPONENTS iostreams)
+        if(WIN32)
+            list(APPEND LSLRECORDER_BOOST_COMPONENTS zlib)
+        endif()
+    endif()
+    set(LSLRECORDER_NEEDS_BOOST ${LABRECORDER_XDFZ})
+    if(LABRECORDER_BOOST_TYPE_CONVERSIONS)
+        set(LSLRECORDER_NEEDS_BOOST ON)
+    endif()
+    include(CMakePackageConfigHelpers)
+    configure_package_config_file(cmake/LSLRecorderConfig.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/LSLRecorderConfig.cmake" INSTALL_DESTINATION "${_cmake_dest}")
+    write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/LSLRecorderConfigVersion.cmake"
+        VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/LSLRecorderConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/LSLRecorderConfigVersion.cmake" DESTINATION "${_cmake_dest}")
+endif()
 
 # Install CLI
 install(TARGETS ${PROJECT_NAME}CLI
@@ -417,3 +463,4 @@ else()
 endif()
 
 include(CPack)
+endif() # PROJECT_IS_TOP_LEVEL

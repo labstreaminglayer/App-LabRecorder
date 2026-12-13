@@ -1,0 +1,13 @@
+@PACKAGE_INIT@
+
+# Provides LSLRecorder::core (recording, stream selection, BIDS paths, config files, remote
+# control) and LSLRecorder::xdf (the XDF writer).
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+find_dependency(LSL)
+if(@LSLRECORDER_NEEDS_BOOST@)
+    find_dependency(Boost COMPONENTS @LSLRECORDER_BOOST_COMPONENTS@)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/LSLRecorderTargets.cmake")
+check_required_components(LSLRecorder)

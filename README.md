@@ -184,6 +184,18 @@ This setting is not strictly necessary. The XDF importers (e.g., pyxdf, load_xdf
 
 Please follow the general [LSL App build instructions](https://labstreaminglayer.readthedocs.io/dev/app_build.html).
 
+## Using the recorder in another C++ program
+
+The recording engine is a Qt-free library: `LSLRecorder::core` (recording sessions, stream selection, BIDS paths, config files, remote control) and `LSLRecorder::xdf` (the XDF writer).
+Add this repository with `add_subdirectory` or `FetchContent` (the GUI is then off by default and nothing is installed), or install it with `-DLABRECORDER_INSTALL_DEV=ON` (requires an installed liblsl, see `LSL_INSTALL_ROOT`) and use:
+
+```cmake
+find_package(LSLRecorder REQUIRED)
+target_link_libraries(my_app PRIVATE LSLRecorder::core LSLRecorder::xdf)
+```
+
+`tests/downstream` is a minimal example of both.
+
 ## Build version
 
 CMake uses the nearest reachable version tag, such as `1.18.0`, `v1.18.0`,
