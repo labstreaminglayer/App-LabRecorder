@@ -16,7 +16,7 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
 
 # Keep the fallback current when tagging releases: source archives have no .git.
 include(cmake/ProjectVersion.cmake)
-labrecorder_version_from_git(LABRECORDER_VERSION LABRECORDER_VERSION_FULL FALLBACK "1.18.0")
+labrecorder_version_from_git(LABRECORDER_VERSION LABRECORDER_VERSION_FULL FALLBACK "1.19.0")
 
 project(LabRecorder
     VERSION ${LABRECORDER_VERSION}
