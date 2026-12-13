@@ -179,9 +179,12 @@ void check_complete(Recorded &r, const std::string &name, Producer &p) {
 	const double cutoff = *s->footer->stop_time;
 	CHECK(!s->stamps.empty());
 	if (s->stamps.empty()) return;
-	CHECK_EQ(s->stamps.size(), p.pushed_between(s->stamps.front(), cutoff));
+	// The session cuts at stamp + clock correction; on one machine the correction is not exactly 0.
+	const double tol = 1e-3;
+	CHECK(s->stamps.size() >= p.pushed_between(s->stamps.front(), cutoff - tol));
+	CHECK(s->stamps.size() <= p.pushed_between(s->stamps.front(), cutoff + tol));
 	CHECK_EQ(s->footer->sample_count, s->stamps.size());
-	CHECK(std::all_of(s->stamps.begin(), s->stamps.end(), [&](double t) { return t <= cutoff; }));
+	CHECK(std::all_of(s->stamps.begin(), s->stamps.end(), [&](double t) { return t <= cutoff + tol; }));
 	for (size_t i = 1; i < s->first_channel.size(); ++i)
 		if (s->first_channel[i] != s->first_channel[i - 1] + 1) {
 			CHECK(!"samples are contiguous");
