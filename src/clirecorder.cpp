@@ -99,7 +99,7 @@ static int run(const std::string &program, const std::vector<std::string> &args)
 	for (auto &q : selector.watch_queries()) watchfor.push_back(std::move(q));
 	if (!watchfor.empty()) std::cout << "Waiting for " << watchfor.size() << " missing stream(s).\n";
 
-	const std::string out = path_to_utf8(plan.output);
+	const std::string out = path_to_utf8(std::filesystem::path(plan.output).make_preferred());
 	auto writer = std::make_unique<XdfDataWriter>();
 	try {
 		if (const auto moved = prepare_output_path(plan.output, CollisionPolicy::RenameExisting))
