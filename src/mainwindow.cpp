@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QStandardPaths>
+#include <QStyleFactory>
 #if QT_VERSION_MAJOR < 6
 #include <QRegExp>
 #else
@@ -41,6 +42,13 @@ static std::vector<std::string> strList(const QStringList &l) {
 MainWindow::MainWindow(QWidget *parent, const char *config_file)
 	: QMainWindow(parent), ui(new Ui::MainWindow) {
 	ui->setupUi(this);
+#ifdef Q_OS_MACOS
+	// The macOS style draws an item-view checkbox only on the first row (seen with Qt 6.11.2).
+	if (auto *style = QStyleFactory::create("Fusion")) {
+		style->setParent(ui->streamList);
+		ui->streamList->setStyle(style);
+	}
+#endif
 	connect(ui->actionLoad_Configuration, &QAction::triggered, this, [this]() {
 		load_config(QFileDialog::getOpenFileName(
 			this, "Load Configuration File", "", "Configuration Files (*.cfg)"));
