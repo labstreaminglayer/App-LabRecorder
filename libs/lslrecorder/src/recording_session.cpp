@@ -9,6 +9,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
@@ -653,6 +654,31 @@ std::string RecordingSession::error() const {
 	if (!wait_for(std::chrono::milliseconds(0)))
 		throw std::logic_error("The recording is still finishing");
 	return done_.get();
+}
+
+std::map<std::string, int> parse_sync_options(
+	const std::vector<std::string> &entries, std::vector<std::string> *invalid) {
+	std::map<std::string, int> options;
+	for (const auto &entry : entries) {
+		std::vector<std::string> words;
+		std::istringstream in(entry);
+		for (std::string w; in >> w;) words.push_back(w);
+		// The first two words ("StreamName (PC)") identify the stream.
+		if (words.size() < 2) {
+			if (invalid) invalid->push_back(entry);
+			continue;
+		}
+		int flags = 0;
+		for (size_t i = 2; i < words.size(); ++i) {
+			if (words[i] == "post_clocksync") flags |= lsl::post_clocksync;
+			if (words[i] == "post_dejitter") flags |= lsl::post_dejitter;
+			if (words[i] == "post_monotonize") flags |= lsl::post_monotonize;
+			if (words[i] == "post_threadsafe") flags |= lsl::post_threadsafe;
+			if (words[i] == "post_ALL") flags = lsl::post_ALL;
+		}
+		options[words[0] + ' ' + words[1]] = flags;
+	}
+	return options;
 }
 
 } // namespace lslrecorder

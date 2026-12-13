@@ -80,6 +80,25 @@ Since it is too easy to forget to turn on or check all necessary recording devic
 <!--The following picture shows the the recorder fully configured for a particular study. The BioSemi device is displayed in red because it is not yet turned on. The file naming scheme is customized, and there are four blocks pre-configured with associated scripted actions.
 > ![labrecorder-study.png](labrecorder-study.png)-->
 
+## Command-line recording
+
+`LabRecorderCLI` records without a window, e.g. from a script or over SSH:
+
+```
+LabRecorderCLI out.xdf "type='EEG'" "name='Markers'"
+LabRecorderCLI --bids --root ~/Study --sub P01 --task rest "type='EEG'"
+LabRecorderCLI -c LabRecorder.cfg --sub P01 --task rest
+```
+
+Each query is an LSL predicate; wrap it in double quotes and its string values in single quotes.
+With `-c`, the config's `RequiredStreams`, `OnlineSync`, `StudyRoot` and path template are used as in the GUI.
+A stream that cannot be found is an error (exit code 2) unless `--watch` is given, in which case it is added to the recording when it appears.
+Existing files are renamed rather than overwritten, as in the GUI.
+
+Stop the recording with Enter, Ctrl+C or SIGTERM; it then catches up as described above, and a second press stops waiting.
+If standard input is closed, the recording stops; use `--no-stdin` to run in the background and stop it with a signal.
+Run `LabRecorderCLI --help` for all options.
+
 ## Remote Control
 
 If you check the box to EnableRCS then LabRecorder exposes some rudimentary controls via TCP socket.

@@ -226,33 +226,11 @@ void MainWindow::load_config(QString filename) {
 		// ----------------------------
 		// online sync streams
 		// ----------------------------
-		QStringList onlineSyncStreams = qsList(pt.get_list("OnlineSync"));
-		for (QString &oss : onlineSyncStreams) {
-#if QT_VERSION >= QT_VERSION_CHECK(5,14,0)
-			auto skipEmpty = Qt::SkipEmptyParts;
-#else
-			auto skipEmpty = QString::SkipEmptyParts;
-#endif
-
-			QStringList words = oss.split(' ', skipEmpty);
-			// The first two words ("StreamName (PC)") are the stream identifier
-			if (words.length() < 2) {
-				qInfo() << "Invalid sync stream config: " << oss;
-				continue;
-			}
-			QString key = words.takeFirst() + ' ' + words.takeFirst();
-
-			int val = 0;
-			for (const auto &word : std::as_const(words)) {
-				if (word == "post_clocksync") { val |= lsl::post_clocksync; }
-				if (word == "post_dejitter") { val |= lsl::post_dejitter; }
-				if (word == "post_monotonize") { val |= lsl::post_monotonize; }
-				if (word == "post_threadsafe") { val |= lsl::post_threadsafe; }
-				if (word == "post_ALL") { val = lsl::post_ALL; }
-			}
-			syncOptionsByStreamName[key.toStdString()] = val;
-			qInfo() << "stream sync options: " << key << ": " << val;
-		}
+		std::vector<std::string> invalidSync;
+		syncOptionsByStreamName = lslrecorder::parse_sync_options(pt.get_list("OnlineSync"), &invalidSync);
+		for (const auto &entry : invalidSync) qInfo() << "Invalid sync stream config: " << qs(entry);
+		for (const auto &[key, val] : syncOptionsByStreamName)
+			qInfo() << "stream sync options: " << qs(key) << ": " << val;
 
 		// ----------------------------
 		// Block/Task Names
