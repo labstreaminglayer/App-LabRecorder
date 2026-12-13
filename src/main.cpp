@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include <QApplication>
+#include <QIcon>
 
 int main(int argc, char *argv[]) {
 
@@ -10,6 +11,7 @@ int main(int argc, char *argv[]) {
 			config_file = argv[k + 1];
 
 	QApplication a(argc, argv);
+	QApplication::setWindowIcon(QIcon(":/LabRecorder.png"));
 	MainWindow w(nullptr, config_file);
 	w.show();
 	return a.exec();

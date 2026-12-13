@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=LabRecorder
+Comment=Record Lab Streaming Layer streams to XDF files
+Exec=LabRecorder
+Icon=LabRecorder
+Terminal=false
+Categories=Science;Utility;
