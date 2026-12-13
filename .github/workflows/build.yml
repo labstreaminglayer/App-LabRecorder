@@ -235,7 +235,7 @@ jobs:
 
       - name: Build
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DCMAKE_INSTALL_PREFIX=/usr -DLSL_FETCH_IF_MISSING=ON
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib -DLSL_FETCH_IF_MISSING=ON
           cmake --build build --parallel
           DESTDIR=$PWD/AppDir cmake --install build
 
