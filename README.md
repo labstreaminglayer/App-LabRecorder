@@ -24,6 +24,8 @@ If you suspect you are missing a dependency, try running [DependenciesGui.exe](h
 
 ### MacOS
 
+Download `LabRecorder-{version}-macOS_universal.dmg`, open it and drag LabRecorder to Applications (macOS 12 or later). The command-line recorder is in `LabRecorderCLI-{version}-macOS_universal-signed.tar.gz`; keep `LabRecorderCLI` and its `Frameworks` folder together.
+
 In the near future, many LSL Apps (especially LabRecorder) will not ship with their dependencies and will look for the dependencies to be installed on the system. The easiest way to manage the dependencies is by using [homebrew](https://brew.sh/):
 * Install homebrew: `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`
 * `brew install labstreaminglayer/tap/lsl`

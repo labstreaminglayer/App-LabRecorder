@@ -400,26 +400,35 @@ jobs:
             ./scripts/sign_and_notarize.sh "$CLI_PATH" --notarize
           fi
 
-      - name: Repackage
+      - name: Package (DMG for the app, archive for the CLI)
         run: |
+          set -e
           cd packages
-
-          # Remove original unsigned package
           rm -f *.tar.gz
+          base="${SIGNED_PACKAGE_NAME%-signed.tar.gz}"   # LabRecorder-<version>-macOS_universal
 
-          # Create signed package with CLI and its Frameworks (universal binary)
-          # Note: LabRecorder.cfg, LICENSE, README.md are inside LabRecorder.app/Contents/MacOS/
-          tar -cvzf "$SIGNED_PACKAGE_NAME" \
-            LabRecorder.app LabRecorderCLI Frameworks
+          # The app: drag it to Applications
+          mkdir dmg
+          cp -R LabRecorder.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname LabRecorder -srcfolder dmg -fs HFS+ -format UDZO -ov "$base.dmg"
+          codesign --force --sign "$APPLE_CODE_SIGN_IDENTITY_APP" "$base.dmg"
+          xcrun notarytool submit "$base.dmg" --keychain-profile "$APPLE_NOTARIZE_KEYCHAIN_PROFILE" --wait
+          xcrun stapler staple "$base.dmg"
+          xcrun stapler validate "$base.dmg"
+          spctl --assess --type open --context context:primary-signature --verbose "$base.dmg"
 
-          echo "Created package:"
-          ls -la *.tar.gz
+          # The CLI and the lsl.framework it loads
+          tar -czf "${base/LabRecorder-/LabRecorderCLI-}-signed.tar.gz" LabRecorderCLI Frameworks
+          ls -la *.dmg *.tar.gz
 
       - name: Upload Signed Package
         uses: actions/upload-artifact@v7
         with:
           name: package-macos-signed
-          path: packages/*-signed.tar.gz
+          path: |
+            packages/*.dmg
+            packages/*-signed.tar.gz
 
   # ===========================================================================
   # Upload packages to release
@@ -440,6 +449,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: |
+            artifacts/package-macos-signed/*.dmg
             artifacts/package-macos-signed/*.tar.gz
             artifacts/package-ubuntu-*/*.tar.gz
             artifacts/package-ubuntu-*/*.deb
