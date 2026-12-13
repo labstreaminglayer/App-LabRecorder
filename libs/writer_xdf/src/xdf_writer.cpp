@@ -88,7 +88,13 @@ void XdfDataWriter::finalize_stream(StreamId id, const StreamSummary &summary) {
 	footer << "<?xml version=\"1.0\"?><info><first_timestamp>" << summary.first_timestamp
 		   << "</first_timestamp><last_timestamp>" << summary.last_timestamp
 		   << "</last_timestamp><sample_count>" << summary.sample_count
-		   << "</sample_count><clock_offsets>";
+		   << "</sample_count>";
+	if (!summary.stop_reason.empty() || summary.stop_time) {
+		footer << "<collection_end><reason>" << summary.stop_reason << "</reason>";
+		if (summary.stop_time) footer << "<stop_time>" << *summary.stop_time << "</stop_time>";
+		footer << "</collection_end>";
+	}
+	footer << "<clock_offsets>";
 	for (const auto &o : summary.clock_offsets)
 		footer << "<offset><time>" << o.collection_time << "</time><value>" << o.offset
 			   << "</value></offset>";

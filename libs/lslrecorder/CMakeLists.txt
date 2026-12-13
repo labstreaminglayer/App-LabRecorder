@@ -4,10 +4,12 @@
 add_library(lslrecorder STATIC
     src/config.cpp
     src/path_resolver.cpp
+    src/recording_session.cpp
 )
 add_library(LSLRecorder::core ALIAS lslrecorder)
 target_include_directories(lslrecorder PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
+target_link_libraries(lslrecorder PUBLIC LSL::lsl Threads::Threads)
 target_compile_features(lslrecorder PUBLIC cxx_std_20)
 set_target_properties(lslrecorder PROPERTIES POSITION_INDEPENDENT_CODE ON)

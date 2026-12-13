@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -35,6 +36,8 @@ struct StreamSummary {
 	double last_timestamp = 0.0;  ///< source clock
 	uint64_t sample_count = 0;
 	std::vector<ClockOffsetSample> clock_offsets;
+	std::string stop_reason;         ///< why collection ended, e.g. "cutoff_observed"; empty if unknown
+	std::optional<double> stop_time; ///< recorder-clock (lsl::local_clock) time Stop was requested
 };
 
 /// Methods after open() may be called concurrently from different streams' threads; calls for one

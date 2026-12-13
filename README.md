@@ -65,7 +65,7 @@ The Block/Task field can be overwriten or selected among a list of items found i
 
 Click "Start" to start a recording. If everything goes well, the status bar will now display the time since you started the recording, and more importantly, the current file size (the number before the kb) will grow slowly. This is a way to check whether you are still in fact recording data. The recording program cannot be closed while you are recording (as a safety measure).
 
-When you are done recording, click the "Stop" button. You can now close the program. See [the xdf repository](https://github.com/sccn/xdf) for tools and information on how to use the XDF files.
+When you are done recording, click the "Stop" button. LabRecorder then keeps collecting until every stream has delivered the samples stamped before the moment you clicked Stop, so a stream that lags behind (e.g. over a slow network) is not cut short; samples stamped after that moment are not recorded. The status bar shows the progress. This usually takes well under a second; a marker stream that sends nothing new is closed after half a second, and a stream that makes no progress after two seconds. Clicking the button again ("Finish now...") stops waiting and closes the file with what has arrived. Once the status bar says "Stopped", you can close the program. See [the xdf repository](https://github.com/sccn/xdf) for tools and information on how to use the XDF files.
 
 ## Preparing a Full Study
 

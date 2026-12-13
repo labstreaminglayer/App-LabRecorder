@@ -17,7 +17,9 @@ namespace Ui {
 class MainWindow;
 }
 
-class recording;
+namespace lslrecorder {
+class RecordingSession;
+}
 class RemoteControlSocket;
 class QTcpSocket;
 
@@ -66,7 +68,7 @@ public:
 	~MainWindow() noexcept override;
 
 private slots:
-	void statusUpdate(void) const;
+	void statusUpdate();
 	void closeEvent(QCloseEvent *ev) override;
 	void blockSelected(const QString &block);
 	std::vector<lsl::stream_info> refreshStreams(void);
@@ -108,7 +110,13 @@ private:
 	void load_config(QString filename);
 	void save_config(QString filename);
 
-	std::unique_ptr<recording> currentRecording;
+	void finishRecording();
+	void confirmFinishNow();
+
+	std::unique_ptr<lslrecorder::RecordingSession> currentRecording;
+	bool finishing = false;          // Stop was requested; the file is still being finalized
+	bool finishNowRequested = false; // the user stopped waiting for late data
+	std::map<std::string, QString> watchLabels; // watchlist query -> stream label, for warnings
 	std::unique_ptr<RemoteControlSocket> rcs;
 
 	int startTime;
