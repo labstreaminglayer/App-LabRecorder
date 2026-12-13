@@ -12,6 +12,8 @@
 #include <iostream>
 #include <stdexcept>
 
+using lslrecorder::StreamIdentity;
+
 namespace {
 void require(bool condition, const char *message) {
 	if (!condition) throw std::runtime_error(message);
@@ -36,6 +38,12 @@ void writeConfig(const QString &path, const QString &root, const QStringList &re
 
 // Access is limited to this executable; no QtTest or alternate selection implementation.
 class StreamSelectionTest {
+	static QStringList selectedMissing(const MainWindow &window) {
+		QStringList labels;
+		for (const auto &label : window.selector.missing_labels()) labels << QString::fromStdString(label);
+		return labels;
+	}
+
 public:
 	static void sourceIds(const QString &configPath) {
 		lsl::stream_outlet anonymous(lsl::stream_info("SelectionTwin", "Test", 1, 0,
@@ -49,9 +57,8 @@ public:
 		// Resolver order is unspecified. Exercise both orders of the existing GUI rows.
 		for (bool reverse : {false, true}) {
 			window.findChild<QListWidget *>("streamList")->clear();
-			window.knownStreams.clear();
-			window.knownStreams << StreamItem(matches[reverse ? 1 : 0], false)
-				<< StreamItem(matches[reverse ? 0 : 1], false);
+			window.selector.available = {{StreamIdentity::of(matches[reverse ? 1 : 0]), false},
+				{StreamIdentity::of(matches[reverse ? 0 : 1]), false}};
 			window.rebuildStreamList();
 			window.selectNoStreams();
 			require(window.selectStreams("source_id='different-source'") ==
@@ -75,14 +82,14 @@ public:
 			QString::fromStdString(intended.info().hostname()) + ")";
 		writeConfig(configPath, root, {missing});
 		MainWindow window(nullptr, configPath.toUtf8().constData());
-		require(window.selectedMissingStreams().contains(missing),
+		require(selectedMissing(window).contains(missing),
 			"Configured missing stream should initially be selected");
 		window.selectNoStreams();
 		require(!window.hasSelectedStreams(), "Select none left a stream selected");
 		window.refreshStreams();
 		require(!window.hasSelectedStreams(), "Refresh reselected a missing stream");
 		window.load_config(configPath);
-		require(window.selectedMissingStreams().contains(missing),
+		require(selectedMissing(window).contains(missing),
 			"Loading config did not restore its required-stream defaults");
 		window.selectNoStreams();
 		require(window.selectStreams("source_id='intended'") == MainWindow::SelectResult::Selected,
@@ -92,7 +99,7 @@ public:
 			->findItems(missing, Qt::MatchExactly);
 		require(rows.size() == 1 && rows.front()->checkState() == Qt::Unchecked,
 			"Query/rebuild lost the missing stream's unchecked state");
-		require(window.selectedMissingStreamQueries().empty(),
+		require(window.selector.watch_queries().empty(),
 			"An unchecked missing stream would enter the recording watchlist");
 		window.save_config(root + "/saved.cfg");
 		QSettings saved(root + "/saved.cfg", QSettings::IniFormat);
@@ -101,9 +108,9 @@ public:
 
 		window.selectAllStreams();
 		window.refreshStreams();
-		require(window.selectedMissingStreams().contains(missing),
+		require(selectedMissing(window).contains(missing),
 			"Select all failed to restore the missing stream to the watchlist");
-		require(window.selectedMissingStreamQueries().size() == 1,
+		require(window.selector.watch_queries().size() == 1,
 			"Checked required stream was omitted from the watchlist");
 		window.selectNoStreams();
 		window.selectStreams("source_id='intended'");
@@ -125,14 +132,14 @@ public:
 		const auto originalInfo = sourceA->info();
 		sourceA.reset();
 		require(window.refreshStreams().empty(), "Source A should be offline");
-		require(window.selectedMissingStreams().size() == 1, "Lost selected source A while offline");
+		require(selectedMissing(window).size() == 1, "Lost selected source A while offline");
 		lsl::stream_outlet sourceB(lsl::stream_info(
 			"ReconnectTwin", "Test", 1, 0, lsl::cf_float32, "source-B"));
 		require(lsl::resolve_stream("source_id='source-B'", 1, 5.0).size() == 1,
 			"Could not discover source B");
 		require(window.refreshStreams().empty(), "Source B replaced selected source A");
-		require(window.selectedMissingStreams().size() == 1, "Source B removed missing source A");
-		const auto queries = window.selectedMissingStreamQueries();
+		require(selectedMissing(window).size() == 1, "Source B removed missing source A");
+		const auto queries = window.selector.watch_queries();
 		require(queries.size() == 1 && originalInfo.matches_query(queries.front().c_str()) &&
 			!sourceB.info().matches_query(queries.front().c_str()),
 			"Recording watchlist no longer requires source A's identity");
@@ -144,7 +151,7 @@ public:
 		sourceA.reset();
 		window.refreshStreams();
 		window.selectStreams("source_id='source-B'");
-		require(window.selectedMissingStreams().size() == 1,
+		require(selectedMissing(window).size() == 1,
 			"Selecting source B erased the pending selection of source A");
 	}
 
@@ -196,13 +203,12 @@ public:
 		for (const std::string id : {std::string(), std::string("source-'\"A")}) {
 			lsl::stream_info original("Quoted '\" stream", "Test", 1, 0, lsl::cf_float32, id);
 			lsl::stream_info other("Quoted '\" stream", "Test", 1, 0, lsl::cf_float32, "other");
-			window.missingStreams = {
-				MissingStreamItem{"same label", true, StreamItem(original, true)},
-				MissingStreamItem{"same label", true, StreamItem(other, true)}};
+			window.selector.missing = {{"same label", true, StreamIdentity::of(original)},
+				{"same label", true, StreamIdentity::of(other)}};
 			window.rebuildStreamList();
 			window.findChild<QListWidget *>("streamList")->item(1)->setCheckState(Qt::Unchecked);
 			window.updateStreamSelectionFromUi();
-			const auto queries = window.selectedMissingStreamQueries();
+			const auto queries = window.selector.watch_queries();
 			require(queries.size() == 1 && original.matches_query(queries.front().c_str()) &&
 				!other.matches_query(queries.front().c_str()),
 				"Missing rows with equal labels lost their independent identity/selection");

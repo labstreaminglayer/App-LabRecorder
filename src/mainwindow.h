@@ -7,11 +7,11 @@
 #include <QStringList>
 #include <QTimer>
 #include <memory> //for std::unique_ptr
-#include <optional>
 
 // LSL
 #include <lsl_cpp.h>
 #include <lslrecorder/path_resolver.hpp>
+#include <lslrecorder/stream_selector.hpp>
 
 namespace Ui {
 class MainWindow;
@@ -22,43 +22,6 @@ class RecordingSession;
 }
 class RemoteControlSocket;
 class QTcpSocket;
-
-class StreamItem {
-	
-public:
-	StreamItem(const lsl::stream_info &info, bool required)
-		: name(info.name()), type(info.type()), id(info.source_id()), host(info.hostname()),
-		  sessionId(info.session_id()), checked(required) {}
-	
-	QString listName() const { return QString::fromStdString(name + " (" + host + ")"); }
-	bool matches(const lsl::stream_info &info) const {
-		if (!id.empty() || !info.source_id().empty())
-			return id == info.source_id() && name == info.name() && type == info.type();
-		return name == info.name() && type == info.type() && host == info.hostname() &&
-			   sessionId == info.session_id();
-	}
-	void updateInfo(const lsl::stream_info &info) {
-		name = info.name();
-		type = info.type();
-		id = info.source_id();
-		host = info.hostname();
-		sessionId = info.session_id();
-	}
-	std::string name;
-	std::string type;
-	std::string id;
-	std::string host;
-	std::string sessionId;
-	bool checked;
-};
-
-struct MissingStreamItem {
-	QString label;
-	bool checked;
-	// Configured requirements have only a label; discovered streams retain their identity.
-	std::optional<StreamItem> lastKnown;
-	bool matches(const lsl::stream_info &info) const;
-};
 
 class MainWindow : public QMainWindow {
 	Q_OBJECT
@@ -91,7 +54,7 @@ private:
 	friend class StreamSelectionTest;
 
 	enum class StartResult { Started, AlreadyRecording, Failed };
-	enum class SelectResult { Selected, NoMatches, InvalidQuery };
+	using SelectResult = lslrecorder::StreamSelector::SelectResult;
 
 	QString replaceFilename(QString fullfile) const;
 	lslrecorder::TemplateFields templateFields() const;
@@ -103,8 +66,6 @@ private:
 	StartResult startRecording();
 	SelectResult selectStreams(const QString &query);
 	bool hasSelectedStreams() const;
-	QStringList selectedMissingStreams() const;
-	std::vector<std::string> selectedMissingStreamQueries() const;
 	void updateStreamSelectionFromUi();
 	void rebuildStreamList();
 	void load_config(QString filename);
@@ -124,8 +85,7 @@ private:
 	int runDigits = 2;
 	std::unique_ptr<QTimer> timer;
 
-	QList<StreamItem> knownStreams;
-	QList<MissingStreamItem> missingStreams;
+	lslrecorder::StreamSelector selector; // the list widget's check boxes are copied in before use
 	std::map<std::string, int> syncOptionsByStreamName;
 
 	// QString recFilename;

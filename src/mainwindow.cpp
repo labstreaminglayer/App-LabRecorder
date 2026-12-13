@@ -221,11 +221,7 @@ void MainWindow::load_config(QString filename) {
 		// ----------------------------
 		// required streams
 		// ----------------------------
-		auto required = qsList(pt.get_list("RequiredStreams"));
-		required.removeDuplicates();
-		missingStreams.clear();
-		for (const auto &name : required)
-			missingStreams.append(MissingStreamItem{name, true, std::nullopt});
+		selector.require(pt.get_list("RequiredStreams"));
 
 		// ----------------------------
 		// online sync streams
@@ -349,12 +345,7 @@ void MainWindow::save_config(QString filename) {
 	settings.set("BidsSourcedata", ui->check_sourcedata->isChecked() ? "1" : "0");
 	settings.set("BidsSuffix", str(ui->lineEdit_suffix->text().trimmed()));
 	// Save only the selected streams, whether currently available or missing.
-	QStringList requiredStreams = selectedMissingStreams();
-	for (auto &k : knownStreams) {
-		if (k.checked) { requiredStreams.append(k.listName()); }
-	}
-	qInfo() << selectedMissingStreams();
-	settings.set_list("RequiredStreams", strList(requiredStreams));
+	settings.set_list("RequiredStreams", selector.required_labels());
 	try {
 		settings.save(path);
 	} catch (const std::exception &e) {
@@ -362,99 +353,42 @@ void MainWindow::save_config(QString filename) {
 	}
 }
 
-QString info_to_listName(const lsl::stream_info& info) {
-	return QString::fromStdString(info.name() + " (" + info.hostname() + ")");
-}
-
-bool MissingStreamItem::matches(const lsl::stream_info &info) const {
-	return lastKnown ? lastKnown->matches(info) : label == info_to_listName(info);
-}
-
-// XPath string literals do not use backslash escaping. Handle metadata containing quotes.
-static std::string queryLiteral(const std::string &value) {
-	if (value.find('\'') == std::string::npos) return "'" + value + "'";
-	if (value.find('"') == std::string::npos) return "\"" + value + "\"";
-	std::string result = "concat(";
-	size_t start = 0, quote;
-	while ((quote = value.find('\'', start)) != std::string::npos) {
-		result += "'" + value.substr(start, quote - start) + "',\"'\",";
-		start = quote + 1;
-	}
-	return result + "'" + value.substr(start) + "')";
-}
-
-QStringList MainWindow::selectedMissingStreams() const {
-	QStringList selected;
-	for (const auto &missing : missingStreams) {
-		if (missing.checked) selected.append(missing.label);
-	}
-	return selected;
-}
-
-std::vector<std::string> MainWindow::selectedMissingStreamQueries() const {
-	std::vector<std::string> queries;
-	const QRegularExpression re("(.+)\\s+\\((\\S+)\\)");
-	for (const auto &missing : missingStreams) {
-		if (!missing.checked) continue;
-		std::string query;
-		if (missing.lastKnown) {
-			const auto &stream = *missing.lastKnown;
-			query = "name=" + queryLiteral(stream.name) + " and type=" + queryLiteral(stream.type) +
-				" and source_id=" + queryLiteral(stream.id);
-			if (stream.id.empty())
-				query += " and hostname=" + queryLiteral(stream.host) +
-					" and session_id=" + queryLiteral(stream.sessionId);
-		} else {
-			// Preserve the name/host semantics of configured RequiredStreams entries.
-			const auto match = re.match(missing.label);
-			const QString name = match.hasMatch() ? match.captured(1) : missing.label;
-			query = "name=" + queryLiteral(name.toStdString());
-			if (match.hasMatch() && match.captured(2).size() > 1)
-				query += " and hostname=" + queryLiteral(match.captured(2).toStdString());
-		}
-		queries.push_back(query);
-	}
-	return queries;
-}
-
 void MainWindow::updateStreamSelectionFromUi() {
 	for (int i = 0; i < ui->streamList->count(); i++) {
 		QListWidgetItem *item = ui->streamList->item(i);
+		const bool checked = item->checkState() == Qt::Checked;
 		bool ok = false;
-		int knownIndex = item->data(Qt::UserRole).toInt(&ok);
-		if (ok && knownIndex >= 0 && knownIndex < knownStreams.count())
-			knownStreams[knownIndex].checked = item->checkState() == Qt::Checked;
-		else if (ok && knownIndex < 0 && -knownIndex <= missingStreams.count())
-			missingStreams[-knownIndex - 1].checked = item->checkState() == Qt::Checked;
+		const int index = item->data(Qt::UserRole).toInt(&ok); // missing rows are -1, -2, ...
+		if (ok && index >= 0 && size_t(index) < selector.available.size())
+			selector.available[index].checked = checked;
+		else if (ok && index < 0 && size_t(-index) <= selector.missing.size())
+			selector.missing[-index - 1].checked = checked;
 	}
 }
 
 void MainWindow::rebuildStreamList() {
 	const QBrush good_brush(QColor(0, 128, 0)), bad_brush(QColor(255, 0, 0));
 	ui->streamList->clear();
-	for (int i = 0; i < missingStreams.count(); ++i) {
-		const auto &missing = missingStreams[i];
-		auto *item = new QListWidgetItem(missing.label, ui->streamList);
+	for (int i = 0; i < int(selector.missing.size()); ++i) {
+		const auto &missing = selector.missing[i];
+		auto *item = new QListWidgetItem(qs(missing.label), ui->streamList);
 		item->setData(Qt::UserRole, -i - 1);
 		item->setCheckState(missing.checked ? Qt::Checked : Qt::Unchecked);
-		if (missing.lastKnown)
+		if (missing.last_known)
 			item->setToolTip(QString("Type: %1\nSource ID: %2")
-				.arg(QString::fromStdString(missing.lastKnown->type),
-					QString::fromStdString(missing.lastKnown->id)));
+				.arg(qs(missing.last_known->type), qs(missing.last_known->source_id)));
 		item->setForeground(bad_brush);
 		ui->streamList->addItem(item);
 	}
-	for (int i = 0; i < knownStreams.count(); i++) {
-		const auto &k = knownStreams[i];
-		auto *item = new QListWidgetItem(k.listName(), ui->streamList);
+	for (int i = 0; i < int(selector.available.size()); i++) {
+		const auto &k = selector.available[i];
+		auto *item = new QListWidgetItem(qs(k.identity.label()), ui->streamList);
 		item->setData(Qt::UserRole, i);
 		item->setCheckState(k.checked ? Qt::Checked : Qt::Unchecked);
 		item->setForeground(good_brush);
 		item->setToolTip(QString("Name: %1\nType: %2\nSource ID: %3\nHostname: %4")
-							 .arg(QString::fromStdString(k.name),
-								 QString::fromStdString(k.type),
-								 QString::fromStdString(k.id),
-								 QString::fromStdString(k.host)));
+							 .arg(qs(k.identity.name), qs(k.identity.type),
+								 qs(k.identity.source_id), qs(k.identity.hostname)));
 		ui->streamList->addItem(item);
 	}
 }
@@ -467,71 +401,17 @@ void MainWindow::rebuildStreamList() {
 std::vector<lsl::stream_info> MainWindow::refreshStreams() {
 	const std::vector<lsl::stream_info> resolvedStreams = lsl::resolve_streams(1.0);
 	updateStreamSelectionFromUi();
-
-	// For each item in resolvedStreams, ignore if already in knownStreams, otherwise add to knownStreams.
-	// Carry over a missing item's selection when the stream becomes available.
-	for (const auto& s : resolvedStreams) {
-		bool known = false;
-		for (auto &k : knownStreams) {
-			if (k.matches(s)) {
-				k.updateInfo(s);
-				known = true;
-				break;
-			}
-		}
-		if (!known) {
-			bool checked = false;
-			for (int i = missingStreams.count() - 1; i >= 0; --i) {
-				if (missingStreams[i].matches(s)) {
-					checked |= missingStreams[i].checked;
-					missingStreams.removeAt(i);
-				}
-			}
-			knownStreams << StreamItem(s, checked);
-		}
-	}
-	// For each item in knownStreams; if it is not resolved then drop it. If it was checked then add back to missingStreams.
-	int k_ind = 0;
-	while (k_ind < knownStreams.count()) {
-		StreamItem k = knownStreams.at(k_ind);
-		bool resolved = false;
-		size_t r_ind = 0;
-		while (!resolved && r_ind < resolvedStreams.size()) {
-			const lsl::stream_info r = resolvedStreams[r_ind];
-			resolved |= k.matches(r);
-			r_ind++;
-		}
-		if (!resolved) {
-			if (k.checked) missingStreams.append(MissingStreamItem{k.listName(), true, k});
-			knownStreams.removeAt(k_ind);
-		} else {
-			k_ind++;
-		}
-	}
-	// Clear the streamList
-	// Add missing items first.
-	// Then add knownStreams (only in list if resolved).
+	auto selected = selector.update(resolvedStreams);
 	rebuildStreamList();
-
-	// return a std::vector of streams of checked and not missing streams.
-	std::vector<lsl::stream_info> requestedAndAvailableStreams;
-	for (const auto &r : resolvedStreams) {
-		for (auto &k : knownStreams) {
-			if (k.matches(r)) {
-				if (k.checked) { requestedAndAvailableStreams.push_back(r); }
-				break;
-			}
-		}
-	}
-	return requestedAndAvailableStreams;
+	return selected;
 }
 
 MainWindow::StartResult MainWindow::startRecording() {
 	if (!currentRecording) {
 		// automatically refresh streams
 		const std::vector<lsl::stream_info> requestedAndAvailableStreams = refreshStreams();
-		const QStringList selectedMissing = selectedMissingStreams();
-		const auto watchfor = selectedMissingStreamQueries();
+		const QStringList selectedMissing = qsList(selector.missing_labels());
+		const auto watchfor = selector.watch_queries();
 
 		if (!hideWarnings) {
 			// if a checked stream is now missing
@@ -659,32 +539,10 @@ bool MainWindow::hasSelectedStreams() const {
 
 MainWindow::SelectResult MainWindow::selectStreams(const QString &query) {
 	updateStreamSelectionFromUi();
-	std::vector<lsl::stream_info> matchedStreams;
-	try {
-		matchedStreams = lsl::resolve_stream(query.toStdString(), 0, 1.0);
-	} catch (std::exception &e) {
-		qWarning() << "Invalid stream selection query" << query << ":" << e.what();
-		return SelectResult::InvalidQuery;
-	}
-	if (matchedStreams.empty()) return SelectResult::NoMatches;
-
-	for (const auto &stream : matchedStreams) {
-		bool known = false;
-		for (auto &k : knownStreams) {
-			if (k.matches(stream)) {
-				k.updateInfo(stream);
-				k.checked = true;
-				known = true;
-				break;
-			}
-		}
-		if (!known) knownStreams << StreamItem(stream, true);
-		for (int i = missingStreams.count() - 1; i >= 0; --i) {
-			if (missingStreams[i].matches(stream)) missingStreams.removeAt(i);
-		}
-	}
-	rebuildStreamList();
-	return SelectResult::Selected;
+	const auto result = selector.select(query.toStdString());
+	if (result == SelectResult::InvalidQuery) qWarning() << "Invalid stream selection query" << query;
+	if (result == SelectResult::Selected) rebuildStreamList();
+	return result;
 }
 
 void MainWindow::setFilenameDefaults() {

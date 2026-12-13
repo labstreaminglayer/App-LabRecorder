@@ -246,16 +246,18 @@ if(PROJECT_IS_TOP_LEVEL)
     target_link_libraries(test_xdf_writer PRIVATE LSLRecorder::xdf)
     target_include_directories(test_xdf_writer PRIVATE tests/unit)
     add_test(NAME xdf_writer COMMAND test_xdf_writer)
-    # Real liblsl outlets in-process, so this takes ~15 s.
-    add_executable(test_recording_session tests/session/test_recording_session.cpp)
-    target_link_libraries(test_recording_session PRIVATE LSLRecorder::core)
-    target_include_directories(test_recording_session PRIVATE tests/unit)
-    add_test(NAME recording_session COMMAND test_recording_session)
-    set_tests_properties(recording_session PROPERTIES TIMEOUT 120)
-    if(WIN32)
-        set_tests_properties(recording_session PROPERTIES
-            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LSL::lsl>")
-    endif()
+    # Real liblsl outlets in-process; recording_session takes ~15 s.
+    foreach(_test IN ITEMS recording_session stream_selector)
+        add_executable(test_${_test} tests/session/test_${_test}.cpp)
+        target_link_libraries(test_${_test} PRIVATE LSLRecorder::core)
+        target_include_directories(test_${_test} PRIVATE tests/unit)
+        add_test(NAME ${_test} COMMAND test_${_test})
+        set_tests_properties(${_test} PROPERTIES TIMEOUT 120)
+        if(WIN32)
+            set_tests_properties(${_test} PROPERTIES
+                ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:LSL::lsl>")
+        endif()
+    endforeach()
 endif()
 
 # =============================================================================
