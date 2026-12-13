@@ -17,7 +17,9 @@ static constexpr socket_t bad_socket = INVALID_SOCKET;
 static void close_socket(socket_t s) { closesocket(s); }
 static int poll_sockets(pollfd *fds, size_t n, int ms) { return WSAPoll(fds, ULONG(n), ms); }
 static constexpr int send_flags = 0;
+static bool address_in_use() { return WSAGetLastError() == WSAEADDRINUSE; }
 #else
+#include <cerrno>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -26,6 +28,7 @@ using socket_t = int;
 static constexpr socket_t bad_socket = -1;
 static void close_socket(socket_t s) { ::close(s); }
 static int poll_sockets(pollfd *fds, size_t n, int ms) { return ::poll(fds, nfds_t(n), ms); }
+static bool address_in_use() { return errno == EADDRINUSE; }
 #ifdef MSG_NOSIGNAL
 static constexpr int send_flags = MSG_NOSIGNAL;
 #else
@@ -92,36 +95,48 @@ void no_sigpipe([[maybe_unused]] socket_t s) {
 #endif
 }
 
+// Only this socket may use the port: a second LabRecorder must fail rather than share it.
+void claim_port(socket_t s) {
+	int on = 1;
+#ifdef _WIN32
+	setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char *>(&on), sizeof on);
+#else
+	// allows a restart while old connections linger in TIME_WAIT; POSIX still refuses a second listener
+	setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+#endif
+}
+
+[[noreturn]] void port_in_use(uint16_t port) {
+	throw std::runtime_error(
+		"Cannot listen for remote control on port " + std::to_string(port) + "; is it in use?");
+}
+
 socket_t open_listener(uint16_t port) {
 	socket_t s = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
 	if (s != bad_socket) {
 		int off = 0; // dual stack: accept IPv4 clients too, as Qt's QHostAddress::Any did
 		setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char *>(&off), sizeof off);
-#ifndef _WIN32
-		int on = 1; // allow a restart while old connections linger in TIME_WAIT
-		setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
-#endif
+		claim_port(s);
 		sockaddr_in6 a{};
 		a.sin6_family = AF_INET6;
 		a.sin6_addr = in6addr_any;
 		a.sin6_port = htons(port);
 		if (bind(s, reinterpret_cast<sockaddr *>(&a), sizeof a) == 0 && listen(s, 8) == 0) return s;
+		const bool in_use = address_in_use();
 		close_socket(s);
+		if (in_use) port_in_use(port);
 	}
+	// No IPv6 on this machine.
 	s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 	if (s == bad_socket) throw std::runtime_error("Cannot create the remote control socket");
-#ifndef _WIN32
-	int on = 1;
-	setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
-#endif
+	claim_port(s);
 	sockaddr_in a{};
 	a.sin_family = AF_INET;
 	a.sin_addr.s_addr = htonl(INADDR_ANY);
 	a.sin_port = htons(port);
 	if (bind(s, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0 || listen(s, 8) != 0) {
 		close_socket(s);
-		throw std::runtime_error("Cannot listen for remote control on port " + std::to_string(port) +
-								 "; is it in use?");
+		port_in_use(port);
 	}
 	return s;
 }

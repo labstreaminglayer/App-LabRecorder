@@ -265,6 +265,7 @@ static int run(const std::string &program, const std::vector<std::string> &args)
 #ifdef _WIN32
 // Wide arguments, so file names and queries outside the ANSI code page survive.
 int wmain(int argc, wchar_t **argv) {
+	const UINT code_page = GetConsoleOutputCP();
 	SetConsoleOutputCP(CP_UTF8);
 	std::vector<std::string> args;
 	for (int i = 0; i < argc; ++i) {
@@ -273,7 +274,9 @@ int wmain(int argc, wchar_t **argv) {
 		if (n > 1) WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, s.data(), n, nullptr, nullptr);
 		args.push_back(std::move(s));
 	}
-	return run(args.front(), {args.begin() + 1, args.end()});
+	const int rc = run(args.front(), {args.begin() + 1, args.end()});
+	SetConsoleOutputCP(code_page); // the console outlives this program
+	return rc;
 }
 #else
 int main(int argc, char **argv) { return run(argv[0], {argv + 1, argv + argc}); }
