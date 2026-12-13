@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/">
+        <file>LabRecorder.png</file>
+    </qresource>
+</RCC>

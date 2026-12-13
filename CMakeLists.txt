@@ -188,7 +188,14 @@ if(LABRECORDER_BUILD_GUI)
         src/mainwindow.cpp
         src/mainwindow.h
         src/mainwindow.ui
+        res/LabRecorder.qrc
     )
+    if(WIN32)
+        target_sources(${PROJECT_NAME} PRIVATE res/LabRecorder.rc)
+    elseif(APPLE)
+        target_sources(${PROJECT_NAME} PRIVATE res/LabRecorder.icns)
+        set_source_files_properties(res/LabRecorder.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    endif()
 
     target_link_libraries(${PROJECT_NAME} PRIVATE
         LSLRecorder::xdf
@@ -217,6 +224,7 @@ if(LABRECORDER_BUILD_GUI)
         set(MACOSX_BUNDLE_GUI_IDENTIFIER "com.labstreaminglayer.${PROJECT_NAME}")
         set(MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
         set(MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
+        set(MACOSX_BUNDLE_ICON_FILE LabRecorder.icns)
     endif()
 endif()
 
@@ -361,6 +369,10 @@ if(LABRECORDER_BUILD_GUI)
         RUNTIME DESTINATION "${INSTALL_BINDIR}"
         BUNDLE DESTINATION "${INSTALL_BINDIR}"
     )
+    if(UNIX AND NOT APPLE)
+        install(FILES res/LabRecorder.desktop DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+        install(FILES res/LabRecorder.png DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps")
+    endif()
 endif()
 
 # Install auxiliary files
