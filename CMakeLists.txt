@@ -11,6 +11,9 @@ if(POLICY CMP0177)
     cmake_policy(SET CMP0177 NEW)
 endif()
 
+# Without this, binaries need the macOS version of the build machine. 12.0 is Qt 6.8's minimum.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
+
 # Keep the fallback current when tagging releases: source archives have no .git.
 include(cmake/ProjectVersion.cmake)
 labrecorder_version_from_git(LABRECORDER_VERSION LABRECORDER_VERSION_FULL FALLBACK "1.18.0")

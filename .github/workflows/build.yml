@@ -151,6 +151,17 @@ jobs:
         if: runner.os == 'macOS'
         run: ./install/LabRecorderCLI --help || true
 
+      - name: Check minimum macOS version
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          for f in install/LabRecorderCLI install/Frameworks/lsl.framework/lsl install/LabRecorder.app/Contents/MacOS/LabRecorder; do
+            [[ -e "$f" ]] || continue
+            minos=$(vtool -show-build "$f" | awk '/minos/ {print $2; exit}')
+            echo "$f: macOS $minos"
+            [[ "$minos" == "12.0" ]] || { echo "::error::$f needs macOS $minos"; exit 1; }
+          done
+
       - name: Test CLI (Windows)
         if: runner.os == 'Windows'
         run: ./install/LabRecorderCLI.exe --help || true
