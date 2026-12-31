@@ -18,7 +18,8 @@ namespace lslrecorder {
 enum class StopPolicy {
 	/// Keep collecting until each stream has delivered the samples stamped before the stop time,
 	/// then close. Samples stamped after the stop time are dropped. A stream that makes no
-	/// progress gets a bounded grace (SessionTiming) and is flagged as ended early.
+	/// progress, or is too far behind to get there, gets a bounded grace (SessionTiming) and is
+	/// flagged as ended early.
 	CatchUpToCutoff,
 	/// Write whatever the inlets hold at Stop, including samples stamped after it, then close.
 	DrainBuffered,
@@ -41,6 +42,9 @@ struct SessionTiming {
 	std::chrono::milliseconds reorder_grace{150};     ///< after a sample past the stop time arrived
 	std::chrono::milliseconds sparse_grace{500};      ///< irregular stream without new pre-stop data
 	std::chrono::milliseconds inactivity_grace{2000}; ///< regular stream without new pre-stop data
+	/// A stream further behind than this has lost samples or is stamped with another clock: inlets
+	/// ask for at most 360 s of queued data.
+	std::chrono::milliseconds max_lag{360000};
 };
 
 struct SessionOptions {

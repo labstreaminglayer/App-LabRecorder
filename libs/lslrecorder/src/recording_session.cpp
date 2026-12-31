@@ -512,6 +512,13 @@ struct RecordingSession::Impl : std::enable_shared_from_this<Impl> {
 					early = true;
 					break;
 				}
+				// Too far behind: advances, but may not reach the stop time for ages, if ever.
+				if (std::isfinite(high_water) && now - stopped >= t.inactivity_grace &&
+					cut - high_water > std::chrono::duration<double>(t.max_lag).count()) {
+					reason = "too_far_behind";
+					early = true;
+					break;
+				}
 				const auto phase = quiet < recent_progress ? Phase::CatchingUp : Phase::Waiting;
 				update(id, [&](Entry &e) { e.status.phase = phase; });
 				wait_until(now + stop_poll, [this] { return finish_now; });

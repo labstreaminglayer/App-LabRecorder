@@ -93,13 +93,15 @@ private:
 
 const std::string run_id = std::to_string(std::random_device{}());
 
-// Pushes samples in real time; each is stamped `stamp_offset` seconds from when it is due.
+// Pushes samples in real time; each is stamped `stamp_offset` seconds from when it is due. With
+// `speed` > 1 the stamps advance faster than real time, like a backlog being delivered.
 class Producer {
 public:
-	Producer(const std::string &name, double srate, int channels, double stamp_offset = 0)
+	Producer(const std::string &name, double srate, int channels, double stamp_offset = 0,
+		double speed = 1)
 		: outlet_(lsl::stream_info(name, srate > 0 ? "EEG" : "Markers", channels, srate,
 			  srate > 0 ? lsl::cf_float32 : lsl::cf_string, name + run_id)),
-		  thread_([this, srate, channels, stamp_offset] { run(srate, channels, stamp_offset); }) {}
+		  thread_([=, this] { run(srate, channels, stamp_offset, speed); }) {}
 	~Producer() {
 		running_ = false;
 		thread_.join();
@@ -117,13 +119,13 @@ public:
 	}
 
 private:
-	void run(double srate, int channels, double stamp_offset) {
+	void run(double srate, int channels, double stamp_offset, double speed) {
 		const double t0 = lsl::local_clock();
 		const double interval = srate > 0 ? 1 / srate : 0.25;
 		std::vector<float> sample(channels);
 		for (long i = 0; running_;) {
 			for (const double now = lsl::local_clock(); t0 + i * interval <= now; ++i) {
-				const double ts = t0 + i * interval + stamp_offset;
+				const double ts = t0 + i * interval * speed + stamp_offset;
 				if (srate > 0) {
 					sample[0] = static_cast<float>(i);
 					outlet_.push_sample(sample, ts);
@@ -341,6 +343,44 @@ void policies_and_finish_now() {
 	}
 }
 
+// Stamped with another clock (e.g. seconds since power-on), so the stop time is out of reach.
+void unreachable_stop_time() {
+	std::cout << "stream stamped 1000 s behind\n";
+	Producer device("DeviceClock", 100, 1, -1000);
+	auto r = std::make_shared<Recorded>();
+	RecordingSession session(std::make_unique<MemoryWriter>(r), {device.info()}, quiet_options());
+	std::this_thread::sleep_for(1s);
+	const double before = lsl::local_clock();
+	const double took = stop_and_wait(session);
+	std::cout << "  stop took " << took << " s\n";
+	CHECK(took < 5.0);
+	session.finish_now(); // ends the test if the stop did not
+	session.wait();
+	CHECK(session.error().empty());
+	CHECK(status_of(session.status(), "DeviceClock")->ended_early);
+	std::lock_guard lock(r->mut);
+	const auto *s = r->find("DeviceClock");
+	CHECK_EQ(s->footer->stop_reason, "too_far_behind");
+	CHECK(s->stamps.size() >= device.pushed_between(s->stamps.front(), before - 1000)); // all until Stop
+	for (size_t i = 1; i < s->first_channel.size(); ++i)
+		CHECK_EQ(s->first_channel[i], s->first_channel[i - 1] + 1);
+}
+
+// Far behind too, but catching up quickly: nothing may be cut off.
+void large_backlog() {
+	std::cout << "backlog of 300 s arriving at 60x real time\n";
+	Producer backlog("Backlog", 100, 1, -300, 60);
+	auto r = std::make_shared<Recorded>();
+	RecordingSession session(std::make_unique<MemoryWriter>(r), {backlog.info()}, quiet_options());
+	std::this_thread::sleep_for(1s);
+	const double took = stop_and_wait(session);
+	std::cout << "  stop took " << took << " s\n";
+	CHECK(took > 2.5); // past the point where a stream that is too far behind is given up
+	std::lock_guard lock(r->mut);
+	check_complete(*r, "Backlog", backlog);
+	CHECK_EQ(r->find("Backlog")->footer->stop_reason, "cutoff_observed");
+}
+
 int main() {
 	// Before any other liblsl call: keep discovery on this machine and liblsl quiet.
 	lsl_set_config_content("[multicast]\nResolveScope = machine\n[log]\nlevel = -2\n");
@@ -349,6 +389,8 @@ int main() {
 	unreachable_metadata();
 	late_watched_stream();
 	policies_and_finish_now();
+	unreachable_stop_time();
+	large_backlog();
 	if (check_failures) std::cerr << check_failures << " check(s) failed\n";
 	return check_failures ? 1 : 0;
 }
